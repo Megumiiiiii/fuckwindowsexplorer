@@ -1,0 +1,96 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light dark;
+  --glass-tint: 0.3;
+
+  --gh-light-canvas: #eef3f9;
+  --gh-light-subtle: color-mix(in srgb, #ffffff calc(24% + var(--glass-tint) * 70%), transparent);
+  --gh-light-inset: color-mix(in srgb, #dfe7f1 calc(30% + var(--glass-tint) * 60%), transparent);
+  --gh-light-elevated: color-mix(in srgb, #ffffff calc(34% + var(--glass-tint) * 62%), transparent);
+  --gh-light-fg: #1f2328;
+  --gh-light-fg-muted: #57606a;
+  --gh-light-fg-subtle: #6e7781;
+  --gh-light-border: color-mix(in srgb, #1f2328 calc(10% + var(--glass-tint) * 8%), transparent);
+  --gh-light-border-muted: color-mix(in srgb, #1f2328 calc(6% + var(--glass-tint) * 6%), transparent);
+  --gh-light-accent-fg: #d97706;
+  --gh-light-accent-emphasis: #d97706;
+  --gh-light-accent-subtle: rgba(217, 119, 6, 0.13);
+  --gh-light-specular: rgba(255, 255, 255, 0.85);
+  --gh-light-ambient-1: rgba(245, 158, 11, 0.24);
+  --gh-light-ambient-2: rgba(56, 139, 253, 0.22);
+
+  --gh-dark-canvas: #080b11;
+  --gh-dark-subtle: color-mix(in srgb, #161b22 calc(18% + var(--glass-tint) * 74%), transparent);
+  --gh-dark-inset: color-mix(in srgb, #0b1018 calc(30% + var(--glass-tint) * 62%), transparent);
+  --gh-dark-elevated: color-mix(in srgb, #1f2734 calc(24% + var(--glass-tint) * 70%), transparent);
+  --gh-dark-fg: #f0f6fc;
+  --gh-dark-fg-muted: #9ba5b0;
+  --gh-dark-fg-subtle: #768390;
+  --gh-dark-border: color-mix(in srgb, #ffffff calc(18% - var(--glass-tint) * 6%), transparent);
+  --gh-dark-border-muted: color-mix(in srgb, #ffffff calc(9% - var(--glass-tint) * 2%), transparent);
+  --gh-dark-accent-fg: #f59e0b;
+  --gh-dark-accent-emphasis: #f59e0b;
+  --gh-dark-accent-subtle: rgba(245, 158, 11, 0.16);
+  --gh-dark-specular: rgba(255, 255, 255, 0.22);
+  --gh-dark-ambient-1: rgba(245, 158, 11, 0.24);
+  --gh-dark-ambient-2: rgba(56, 139, 253, 0.26);
+
+  --bg-canvas: light-dark(var(--gh-light-canvas), var(--gh-dark-canvas));
+  --bg-subtle: light-dark(var(--gh-light-subtle), var(--gh-dark-subtle));
+  --bg-inset: light-dark(var(--gh-light-inset), var(--gh-dark-inset));
+  --bg-elevated: light-dark(var(--gh-light-elevated), var(--gh-dark-elevated));
+  --fg-default: light-dark(var(--gh-light-fg), var(--gh-dark-fg));
+  --fg-muted: light-dark(var(--gh-light-fg-muted), var(--gh-dark-fg-muted));
+  --fg-subtle: light-dark(var(--gh-light-fg-subtle), var(--gh-dark-fg-subtle));
+  --border-default: light-dark(var(--gh-light-border), var(--gh-dark-border));
+  --border-muted: light-dark(var(--gh-light-border-muted), var(--gh-dark-border-muted));
+  --accent-fg: light-dark(var(--gh-light-accent-fg), var(--gh-dark-accent-fg));
+  --accent-emphasis: light-dark(var(--gh-light-accent-emphasis), var(--gh-dark-accent-emphasis));
+  --accent-subtle: light-dark(var(--gh-light-accent-subtle), var(--gh-dark-accent-subtle));
+  --glass-specular: light-dark(var(--gh-light-specular), var(--gh-dark-specular));
+  --ambient-1: light-dark(var(--gh-light-ambient-1), var(--gh-dark-ambient-1));
+  --ambient-2: light-dark(var(--gh-light-ambient-2), var(--gh-dark-ambient-2));
+  --glass-blur: calc(28px - var(--glass-tint) * 16px);
+
+  accent-color: var(--accent-fg);
+  scrollbar-color: light-dark(#afb8c1, #484f58) transparent;
+  scrollbar-width: thin;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  color-scheme: dark;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light"]) {
+  color-scheme: light;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background-color: var(--bg-canvas);
+  color: var(--fg-default);
+  -webkit-font-smoothing: antialiased;
+}
+
+.fwe-shell {
+  background-color: var(--bg-canvas);
+  background-image:
+    radial-gradient(36rem 26rem at 14% 8%, var(--ambient-1), transparent 64%),
+    radial-gradient(36rem 28rem at 86% 88%, var(--ambient-2), transparent 64%);
+}
+
+.glass-panel {
+  backdrop-filter: blur(var(--glass-blur)) saturate(190%);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(190%);
+  box-shadow: inset 0 1px 0 var(--glass-specular);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
