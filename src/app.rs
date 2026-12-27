@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -11,7 +12,6 @@ use notify::{RecursiveMode, Watcher};
 
 use crate::explorer;
 use crate::indexer;
-use crate::launcher::{self, InstalledApp};
 use crate::models::{
     AppSettings, CompactIndex, DirEntryItem, DriveInfo, DuplicateGroup, ExplorerTab, GroupBy,
     LargeFileEntry, Location, RemovalSession, Renaming, ScanResult, SortColumn, SortDir,
@@ -97,17 +97,47 @@ enum Undo {
     Recycled(Vec<PathBuf>),
 }
 
+/// What a window asks of the process that owns it.
+pub enum Request {
+    NewWindow(Option<PathBuf>),
+    Reindex,
+    /// "Keep in the tray" was switched.
+    Resident(bool),
+    /// Settings were saved; other windows should follow.
+    Settings(AppSettings),
+}
+
+/// Tab ids are unique across windows, which share the UI memory.
+static NEXT_TAB: AtomicU64 = AtomicU64::new(1);
+static RUNNING: AtomicUsize = AtomicUsize::new(0);
+
+/// Whether a copy, delete or extraction is still running.
+pub fn busy() -> bool {
+    RUNNING.load(Ordering::SeqCst) > 0
+}
+
+/// Keeps the process alive while it exists.
+struct Working;
+
+impl Working {
+    fn start() -> Self {
+        RUNNING.fetch_add(1, Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Drop for Working {
+    fn drop(&mut self) {
+        RUNNING.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 pub enum BgMessage {
-    IndexLoaded(CompactIndex),
-    IndexDone(CompactIndex),
-    AppsLoaded(Vec<InstalledApp>),
     DirLoaded(u64, u64, Result<Vec<DirEntryItem>, String>),
     SearchDone(u64, String, Vec<DirEntryItem>),
     Gallery(Vec<DirEntryItem>),
     Recent(Vec<DirEntryItem>),
     DirChanged(PathBuf),
-    /// The items another program asked us to highlight.
-    Reveal(Vec<PathBuf>),
     ActionDone(Result<String, String>),
     CleanupDone(ScanResult),
     DuplicatesDone(Vec<DuplicateGroup>),
@@ -130,9 +160,12 @@ pub struct DragState {
 }
 
 pub struct App {
+    requests: Vec<Request>,
+    generation: u64,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    clipboard_seen: u64,
     pub tabs: Vec<ExplorerTab>,
     pub active_tab: usize,
-    next_id: u64,
     next_seq: u64,
 
     pub cmds: Vec<Cmd>,
@@ -286,16 +319,7 @@ fn search_under(index: &CompactIndex, root: Option<&Path>, query: &str) -> Vec<D
 }
 
 impl App {
-    pub fn new(
-        cc: &eframe::CreationContext<'_>,
-        start: Location,
-        reveal: Option<Receiver<Vec<PathBuf>>>,
-    ) -> Self {
-        let dark = shell::system_dark_mode();
-        ui::style::apply(&cc.egui_ctx, dark);
-        #[cfg(windows)]
-        shell::frame::install(cc);
-
+    pub fn new(ctx: &egui::Context, index: Arc<RwLock<CompactIndex>>, start: Location) -> Self {
         let (tx, rx) = mpsc::channel();
         let settings = history::load_settings();
         let prefs = shell::explorer_prefs();
@@ -309,7 +333,7 @@ impl App {
 
         let watcher = {
             let tx = tx.clone();
-            let ctx = cc.egui_ctx.clone();
+            let ctx = ctx.clone();
             notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
                 let Ok(ev) = res else { return };
                 // Reading a file is not a change.
@@ -327,7 +351,9 @@ impl App {
         let mut app = Self {
             tabs: Vec::new(),
             active_tab: 0,
-            next_id: 1,
+            requests: Vec::new(),
+            generation: 0,
+            clipboard_seen: 0,
             next_seq: 1,
             cmds: Vec::new(),
             prefs,
@@ -351,7 +377,7 @@ impl App {
             cut_paths: HashSet::new(),
             undo: Vec::new(),
             typeahead: (String::new(), Instant::now()),
-            index: Arc::default(),
+            index,
             indexing: true,
             watcher,
             watched: None,
@@ -379,46 +405,33 @@ impl App {
             search_hotkey: shell::search_hotkey_enabled(),
             tx,
             rx,
-            ctx: cc.egui_ctx.clone(),
+            ctx: ctx.clone(),
         };
 
         app.open_tab(start);
-        if let Some(reveal) = reveal {
-            app.spawn(move |tx| {
-                if let Ok(items) = reveal.recv() {
-                    let _ = tx.send(BgMessage::Reveal(items));
-                }
-            });
-        }
-        #[cfg(windows)]
-        shell::upgrade_default_explorer();
-        // An update or a crash may have left the tray process stopped; a second
-        // one exits at once.
-        #[cfg(windows)]
-        if app.search_hotkey {
-            if let Ok(exe) = std::env::current_exe() {
-                let _ = std::process::Command::new(exe).arg("--search").spawn();
-            }
-        }
-
-        // Everything slow happens off the UI thread so the window is instant.
-        app.spawn(|tx| {
-            let cached = indexer::load_cached_index();
-            let fresh = !cached.entries.is_empty()
-                && indexer::cache_age().is_some_and(|a| a < Duration::from_secs(3600));
-            if fresh {
-                let _ = tx.send(BgMessage::IndexDone(cached));
-                return;
-            }
-            let _ = tx.send(BgMessage::IndexLoaded(cached));
-            let idx = indexer::build_full_index();
-            indexer::save_cached_index(&idx);
-            let _ = tx.send(BgMessage::IndexDone(idx));
-        });
-        app.spawn(|tx| {
-            let _ = tx.send(BgMessage::AppsLoaded(launcher::scan_installed_apps()));
-        });
         app
+    }
+
+    pub fn take_requests(&mut self) -> Vec<Request> {
+        std::mem::take(&mut self.requests)
+    }
+
+    /// Follow the process-wide state before drawing.
+    pub fn sync(&mut self, indexing: bool, generation: u64, resident: bool) {
+        self.indexing = indexing;
+        self.search_hotkey = resident && cfg!(windows);
+        if generation != self.generation {
+            self.generation = generation;
+            self.run_search();
+            self.refresh_launcher_results();
+        }
+    }
+
+    /// Highlight these items of the folder that is loading.
+    pub fn select_when_listed(&mut self, items: Vec<PathBuf>) {
+        if !items.is_empty() {
+            self.tab_mut().pending_select = items;
+        }
     }
 
     fn spawn(&self, f: impl FnOnce(&Sender<BgMessage>) + Send + 'static) {
@@ -494,17 +507,17 @@ impl App {
         self.quick_access().iter().any(|p| p == path)
     }
 
-    fn save_settings(&mut self) {
+    pub fn save_settings(&mut self) {
         if let Err(e) = history::save_settings(&self.settings) {
             self.set_toast(e, true);
         }
+        self.requests.push(Request::Settings(self.settings.clone()));
     }
 
     // ---- navigation -------------------------------------------------------
 
     fn open_tab(&mut self, location: Location) {
-        let id = self.next_id;
-        self.next_id += 1;
+        let id = NEXT_TAB.fetch_add(1, Ordering::Relaxed);
         self.tabs.push(ExplorerTab::new(id, location));
         self.active_tab = self.tabs.len() - 1;
         self.enter_location();
@@ -718,6 +731,7 @@ impl App {
 
     fn file_op(&self, kind: FileOpKind, ops: Vec<FileOp>, done: String) {
         self.spawn(move |tx| {
+            let _working = Working::start();
             let res = shell::file_operation(kind, &ops).map(|()| done);
             let _ = tx.send(BgMessage::ActionDone(res));
         });
@@ -1035,13 +1049,7 @@ impl App {
                     self.active_tab = self.tabs.iter().position(|t| t.id == active).unwrap_or(0);
                 }
             }
-            Cmd::NewWindow(path) => {
-                let res = std::env::current_exe()
-                    .and_then(|exe| std::process::Command::new(exe).args(path).spawn());
-                if let Err(e) = res {
-                    self.set_toast(e.to_string(), true);
-                }
-            }
+            Cmd::NewWindow(path) => self.requests.push(Request::NewWindow(path)),
 
             Cmd::Open(p, new_tab) => self.open(p, new_tab),
             Cmd::OpenSelection => {
@@ -1218,6 +1226,7 @@ impl App {
                     Err(e) => self.set_toast(e, true),
                 }
                 self.search_hotkey = shell::search_hotkey_enabled();
+                self.requests.push(Request::Resident(self.search_hotkey));
             }
             Cmd::ToggleDetailsPane => {
                 self.settings.details_pane = !self.settings.details_pane;
@@ -1246,11 +1255,13 @@ impl App {
                 self.save_settings();
             }
             Cmd::ExtractHere(archive, into_sub) => self.spawn(move |tx| {
+                let _working = Working::start();
                 let res = explorer::extract_archive(&archive, into_sub)
                     .map(|d| format!("Extracted to {}", d.display()));
                 let _ = tx.send(BgMessage::ActionDone(res));
             }),
             Cmd::Compress(paths) => self.spawn(move |tx| {
+                let _working = Working::start();
                 let res = explorer::compress_to_zip(&paths).map(|z| {
                     format!(
                         "Created {}",
@@ -1326,15 +1337,7 @@ impl App {
     // ---- purge tools ------------------------------------------------------
 
     pub fn start_reindex(&mut self) {
-        if self.indexing {
-            return;
-        }
-        self.indexing = true;
-        self.spawn(|tx| {
-            let idx = indexer::build_full_index();
-            indexer::save_cached_index(&idx);
-            let _ = tx.send(BgMessage::IndexDone(idx));
-        });
+        self.requests.push(Request::Reindex);
     }
 
     pub fn start_cleanup_scan(&mut self) {
@@ -1437,24 +1440,6 @@ impl App {
     fn poll(&mut self) {
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
-                BgMessage::IndexLoaded(idx) => {
-                    if let Ok(mut guard) = self.index.write() {
-                        *guard = idx;
-                    }
-                    self.run_search();
-                }
-                BgMessage::IndexDone(idx) => {
-                    if let Ok(mut guard) = self.index.write() {
-                        *guard = idx;
-                    }
-                    self.indexing = false;
-                    self.run_search();
-                    self.refresh_launcher_results();
-                }
-                BgMessage::AppsLoaded(apps) => {
-                    self.launcher.apps = apps;
-                    self.refresh_launcher_results();
-                }
                 BgMessage::DirLoaded(id, seq, res) => self.dir_loaded(id, seq, res),
                 BgMessage::SearchDone(id, query, hits) => {
                     if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
@@ -1465,7 +1450,6 @@ impl App {
                 }
                 BgMessage::Gallery(items) => self.gallery = items,
                 BgMessage::Recent(items) => self.recent = items,
-                BgMessage::Reveal(items) => self.reveal(items),
                 BgMessage::DirChanged(dir) => {
                     if self.current_dir() == Some(dir.as_path()) {
                         self.dirty_since.get_or_insert_with(Instant::now);
@@ -1526,7 +1510,7 @@ impl App {
         }
     }
 
-    fn reveal(&mut self, items: Vec<PathBuf>) {
+    pub fn reveal(&mut self, items: Vec<PathBuf>) {
         let Some(first) = items.first().cloned() else {
             return;
         };
@@ -1687,14 +1671,15 @@ fn expand_env(text: &str) -> String {
     out
 }
 
-impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+impl App {
+    /// Draw one frame of this window.
+    pub fn frame(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         self.poll();
         self.thumbnails.poll(&ctx);
         // Another program may have replaced a pending cut.
         #[cfg(windows)]
-        if shell::frame::take_clipboard_changed() {
+        if shell::frame::clipboard_changed(&mut self.clipboard_seen) {
             self.cut_paths = match shell::clipboard_files() {
                 Some((paths, true)) => paths.into_iter().collect(),
                 _ => HashSet::new(),

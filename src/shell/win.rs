@@ -543,17 +543,12 @@ pub fn is_default_explorer() -> bool {
 const RUN_KEY: &str = r"Microsoft\Windows\CurrentVersion\Run";
 const RUN_VALUE: &str = "fuckwindowsexplorer search";
 
-/// Start (or stop) the resident Alt+Space search, now and at every sign-in.
+/// Start the tray and Alt+Space search at every sign-in, or stop doing so.
 pub fn set_search_hotkey(on: bool) -> Result<(), String> {
     use super::default_app::Registry;
     let mut reg = UserSoftware;
     if on {
         let exe = this_exe()?;
-        // Start it first: a blocked program must not be left in autostart.
-        std::process::Command::new(&exe)
-            .arg("--search")
-            .spawn()
-            .map_err(|e| format!("Could not start the search: {e}"))?;
         reg.set(
             RUN_KEY,
             RUN_VALUE,
@@ -561,7 +556,6 @@ pub fn set_search_hotkey(on: bool) -> Result<(), String> {
         )?;
     } else {
         reg.delete_value(RUN_KEY, RUN_VALUE);
-        super::search_window::quit_running();
     }
     Ok(())
 }

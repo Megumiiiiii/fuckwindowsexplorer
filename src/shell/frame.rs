@@ -2,11 +2,12 @@
 //! Explorer) while keeping shadow, rounded corners, resize borders, snapping
 //! and the Windows 11 snap-layout flyout on the maximise button.
 
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
-use std::sync::OnceLock;
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use eframe::egui;
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use windows::core::{HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
@@ -22,22 +23,40 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::placement::{self, Placement};
 
-static MAX_RECT: [AtomicI32; 4] = [
-    AtomicI32::new(0),
-    AtomicI32::new(0),
-    AtomicI32::new(0),
-    AtomicI32::new(0),
-];
-static MAX_HOVER: AtomicBool = AtomicBool::new(false);
-static PASTE_KEY: AtomicBool = AtomicBool::new(false);
-static CLIPBOARD_CHANGED: AtomicBool = AtomicBool::new(true);
+/// One Explorer window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Handle(isize);
+
+#[derive(Default, Clone, Copy)]
+struct State {
+    max_rect: [i32; 4],
+    max_hover: bool,
+    paste_key: bool,
+    /// Set once the saved place is applied, so startup sizing is not recorded.
+    restored: bool,
+}
+
+static STATES: Mutex<BTreeMap<isize, State>> = Mutex::new(BTreeMap::new());
+/// The window being drawn right now.
+static CURRENT: AtomicIsize = AtomicIsize::new(0);
+static CLIPBOARD: AtomicU64 = AtomicU64::new(1);
 static CTX: OnceLock<egui::Context> = OnceLock::new();
 
-/// Set once the saved place is applied, so startup sizing is not recorded.
-static RESTORED: AtomicBool = AtomicBool::new(false);
+fn state<R>(hwnd: isize, f: impl FnOnce(&mut State) -> R) -> R {
+    let mut states = STATES.lock().unwrap_or_else(|e| e.into_inner());
+    f(states.entry(hwnd).or_default())
+}
+
+pub fn set_current(window: Handle) {
+    CURRENT.store(window.0, Ordering::Relaxed);
+}
+
+pub fn current() -> isize {
+    CURRENT.load(Ordering::Relaxed)
+}
 
 unsafe fn remember(hwnd: HWND) {
-    if !RESTORED.load(Ordering::Relaxed) || IsIconic(hwnd).as_bool() {
+    if !state(hwnd.0 as isize, |s| s.restored) || IsIconic(hwnd).as_bool() {
         return;
     }
     let file = placement::file();
@@ -68,7 +87,7 @@ unsafe fn restore(hwnd: HWND, ctx: &egui::Context) {
     let Some(p) = placement::load(&placement::file()) else {
         return;
     };
-    let rect = RECT {
+    let mut rect = RECT {
         left: p.x,
         top: p.y,
         right: p.x + p.width,
@@ -77,25 +96,42 @@ unsafe fn restore(hwnd: HWND, ctx: &egui::Context) {
     if MonitorFromRect(&rect, MONITOR_DEFAULTTONULL).is_invalid() {
         return;
     }
+    // Cascade instead of hiding exactly behind another of our windows.
+    let others: Vec<isize> = STATES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .keys()
+        .copied()
+        .filter(|&h| h != hwnd.0 as isize)
+        .collect();
+    for _ in 0..others.len() {
+        let taken = others.iter().any(|&h| {
+            let mut other = RECT::default();
+            GetWindowRect(HWND(h as *mut _), &mut other).is_ok()
+                && (other.left, other.top) == (rect.left, rect.top)
+        });
+        if !taken {
+            break;
+        }
+        rect.left += 32;
+        rect.top += 32;
+    }
     // Twice: moving to a screen with other scaling resizes on the first try.
     for _ in 0..2 {
         let flags = SWP_NOZORDER | SWP_NOACTIVATE;
-        let _ = SetWindowPos(hwnd, None, p.x, p.y, p.width, p.height, flags);
+        let _ = SetWindowPos(hwnd, None, rect.left, rect.top, p.width, p.height, flags);
     }
     if p.maximized {
         ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
     }
 }
 
-pub fn install(cc: &eframe::CreationContext<'_>) {
-    let Ok(handle) = cc.window_handle() else {
-        return;
-    };
-    let RawWindowHandle::Win32(h) = handle.as_raw() else {
-        return;
-    };
-    let hwnd = HWND(h.hwnd.get() as *mut _);
-    let _ = CTX.set(cc.egui_ctx.clone());
+/// Take over the frame of the window titled `title`, once it exists. Call from
+/// inside that window's UI pass.
+pub fn install(ctx: &egui::Context, title: &str) -> Option<Handle> {
+    let title = HSTRING::from(title);
+    let hwnd = unsafe { FindWindowW(PCWSTR::null(), &title) }.ok()?;
+    let _ = CTX.set(ctx.clone());
     unsafe {
         let _ = SetWindowSubclass(hwnd, Some(proc_), 0x46_57_45, 0);
         let round = DWMWCP_ROUND;
@@ -122,29 +158,40 @@ pub fn install(cc: &eframe::CreationContext<'_>) {
             0,
             SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
         );
-        restore(hwnd, &cc.egui_ctx);
-        RESTORED.store(true, Ordering::Relaxed);
+        restore(hwnd, ctx);
+        state(hwnd.0 as isize, |s| s.restored = true);
+        let _ = SetForegroundWindow(hwnd);
     }
+    Some(Handle(hwnd.0 as isize))
 }
 
 /// Tell the hit test where the maximise button is (physical client pixels).
 pub fn set_max_button_rect(r: [i32; 4]) {
-    for (slot, v) in MAX_RECT.iter().zip(r) {
-        slot.store(v, Ordering::Relaxed);
-    }
+    state(current(), |s| s.max_rect = r);
 }
 
 pub fn max_button_hovered() -> bool {
-    MAX_HOVER.load(Ordering::Relaxed)
+    state(current(), |s| s.max_hover)
 }
 
 /// winit swallows Ctrl+V when the clipboard holds no text, so watch the key.
 pub fn take_paste_key() -> bool {
-    PASTE_KEY.swap(false, Ordering::Relaxed)
+    state(current(), |s| std::mem::take(&mut s.paste_key))
 }
 
-pub fn take_clipboard_changed() -> bool {
-    CLIPBOARD_CHANGED.swap(false, Ordering::Relaxed)
+/// Whether the clipboard changed since `seen`, which is brought up to date.
+pub fn clipboard_changed(seen: &mut u64) -> bool {
+    let now = CLIPBOARD.load(Ordering::Relaxed);
+    std::mem::replace(seen, now) != now
+}
+
+fn set_hover(hwnd: HWND, over: bool) {
+    let changed = state(hwnd.0 as isize, |s| {
+        std::mem::replace(&mut s.max_hover, over) != over
+    });
+    if changed {
+        repaint();
+    }
 }
 
 fn repaint() {
@@ -204,7 +251,7 @@ unsafe extern "system" fn proc_(
                 };
                 return LRESULT(ht as isize);
             }
-            let [l, t, r, b] = MAX_RECT.each_ref().map(|a| a.load(Ordering::Relaxed));
+            let [l, t, r, b] = state(hwnd.0 as isize, |s| s.max_rect);
             if pt.x >= l && pt.x < r && pt.y >= t && pt.y < b {
                 return LRESULT(HTMAXBUTTON as isize);
             }
@@ -212,9 +259,7 @@ unsafe extern "system" fn proc_(
         }
         WM_NCMOUSEMOVE => {
             let over = wp.0 as u32 == HTMAXBUTTON;
-            if MAX_HOVER.swap(over, Ordering::Relaxed) != over {
-                repaint();
-            }
+            set_hover(hwnd, over);
             if over {
                 let mut tme = TRACKMOUSEEVENT {
                     cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
@@ -227,13 +272,11 @@ unsafe extern "system" fn proc_(
         }
         // Left button held: a file drag may be leaving the window.
         WM_MOUSEMOVE if wp.0 & 1 != 0 => {
-            MAX_HOVER.store(false, Ordering::Relaxed);
+            set_hover(hwnd, false);
             super::drag_out::on_drag_move(hwnd);
         }
         WM_NCMOUSELEAVE | WM_MOUSEMOVE => {
-            if MAX_HOVER.swap(false, Ordering::Relaxed) {
-                repaint();
-            }
+            set_hover(hwnd, false);
         }
         WM_NCLBUTTONDOWN if wp.0 as u32 == HTMAXBUTTON => return LRESULT(0),
         WM_NCLBUTTONUP if wp.0 as u32 == HTMAXBUTTON => {
@@ -249,12 +292,18 @@ unsafe extern "system" fn proc_(
             let ctrl = GetKeyState(VK_CONTROL.0 as i32) < 0;
             let alt = GetKeyState(VK_MENU.0 as i32) < 0;
             if ctrl && !alt && wp.0 == 'V' as usize {
-                PASTE_KEY.store(true, Ordering::Relaxed);
+                state(hwnd.0 as isize, |s| s.paste_key = true);
                 repaint();
             }
         }
+        WM_NCDESTROY => {
+            STATES
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&(hwnd.0 as isize));
+        }
         WM_CLIPBOARDUPDATE => {
-            CLIPBOARD_CHANGED.store(true, Ordering::Relaxed);
+            CLIPBOARD.fetch_add(1, Ordering::Relaxed);
             repaint();
         }
         _ => {}

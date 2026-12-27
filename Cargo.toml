@@ -1,6 +1,6 @@
 [package]
 name = "fuckwindowsexplorer"
-version = "0.5.0"
+version = "0.6.0"
 description = "Blazing-fast, low-RAM pure-Rust Windows Explorer replacement with instant disk search and Purge junk/duplicate cleaner."
 authors = ["Megumii"]
 license = "MIT"

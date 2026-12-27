@@ -42,6 +42,28 @@ jobs:
           }
           "tag=$tag" >> $env:GITHUB_OUTPUT
 
+      - name: Smoke test on real Windows
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GALLIUM_DRIVER: llvmpipe
+        run: |
+          # The runner has no GPU: put a software OpenGL next to a copy of the exe.
+          New-Item -ItemType Directory -Force smoke, mesa | Out-Null
+          gh release download -R pal1000/mesa-dist-win -p 'mesa3d-*-release-msvc.7z' -D mesa
+          7z x (Get-Item mesa\*.7z).FullName -omesa\out | Out-Null
+          Copy-Item mesa\out\x64\opengl32.dll, mesa\out\x64\libgallium_wgl.dll smoke
+          Copy-Item target\release\fuckwindowsexplorer.exe smoke
+          ./tests/smoke.ps1
+
+      - name: Keep the smoke test screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-screenshots
+          path: smoke/shots
+          if-no-files-found: ignore
+
       - name: Build installer
         shell: pwsh
         run: |

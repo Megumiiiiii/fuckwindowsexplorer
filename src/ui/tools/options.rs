@@ -3,7 +3,6 @@
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, StrokeKind};
 
 use super::*;
-use crate::purge::history;
 
 /// A labelled toggle switch. Returns true when flipped.
 fn switch(ui: &mut egui::Ui, title: &str, detail: &str, on: bool) -> bool {
@@ -175,8 +174,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
     });
     if changed {
-        if let Err(e) = history::save_settings(&app.settings) {
-            app.set_toast(e, true);
-        }
+        app.save_settings();
     }
 }

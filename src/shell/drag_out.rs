@@ -4,7 +4,7 @@
 
 use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::Mutex;
 
 use windows::core::PCWSTR;
@@ -21,29 +21,42 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetAncestor, GetClientRect, GetCursorPos, PostMessageW, WindowFromPoint, GA_ROOT, WM_LBUTTONUP,
 };
 
-static ARMED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
-static HANDED_OVER: AtomicBool = AtomicBool::new(false);
+/// (window, what it is dragging)
+static ARMED: Mutex<(isize, Vec<PathBuf>)> = Mutex::new((0, Vec::new()));
+static HANDED_OVER: AtomicIsize = AtomicIsize::new(0);
 
-/// What the current in-app drag is carrying; empty when there is none.
+/// What the current window's in-app drag is carrying; empty when there is none.
 pub fn arm(paths: &[PathBuf]) {
+    let window = super::frame::current();
     let mut armed = ARMED.lock().unwrap_or_else(|e| e.into_inner());
-    if *armed != paths {
-        *armed = paths.to_vec();
+    if paths.is_empty() {
+        if armed.0 == window {
+            armed.1.clear();
+        }
+    } else if armed.0 != window || armed.1 != paths {
+        *armed = (window, paths.to_vec());
     }
 }
 
 /// True once after Windows took over, so the in-app drag can be dropped.
 pub fn take_handed_over() -> bool {
-    HANDED_OVER.swap(false, Ordering::SeqCst)
+    let window = super::frame::current();
+    HANDED_OVER
+        .compare_exchange(window, 0, Ordering::SeqCst, Ordering::SeqCst)
+        .is_ok()
 }
 
 /// Call on mouse moves with the button held.
 pub unsafe fn on_drag_move(hwnd: HWND) {
-    if ARMED.lock().map_or(true, |a| a.is_empty()) || pointer_inside(hwnd) {
+    let window = hwnd.0 as isize;
+    let idle = ARMED
+        .lock()
+        .map_or(true, |a| a.0 != window || a.1.is_empty());
+    if idle || pointer_inside(hwnd) {
         return;
     }
-    let paths = std::mem::take(&mut *ARMED.lock().unwrap_or_else(|e| e.into_inner()));
-    HANDED_OVER.store(true, Ordering::SeqCst);
+    let paths = std::mem::take(&mut ARMED.lock().unwrap_or_else(|e| e.into_inner()).1);
+    HANDED_OVER.store(window, Ordering::SeqCst);
     let _ = ReleaseCapture();
     let _ = drag(hwnd, &paths);
     // Windows swallowed the button release; give it to the UI.
