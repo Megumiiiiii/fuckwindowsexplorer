@@ -489,6 +489,8 @@ pub struct AppSettings {
     pub compact_view: Option<bool>,
     pub item_checkboxes: Option<bool>,
     pub nav_pane: bool,
+    /// X closes to the tray, where Alt+Space keeps working.
+    pub keep_in_tray: bool,
     pub details_pane: bool,
     pub preview_pane: bool,
 }
@@ -510,6 +512,7 @@ impl Default for AppSettings {
             compact_view: None,
             item_checkboxes: None,
             nav_pane: true,
+            keep_in_tray: false,
             details_pane: false,
             preview_pane: false,
         }

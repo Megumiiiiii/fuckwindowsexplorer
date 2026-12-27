@@ -33,9 +33,9 @@ fn main() -> eframe::Result<()> {
         Some("--uninstall") => {
             #[cfg(windows)]
             shell::search_window::quit_running();
-            let search = shell::set_search_hotkey(false);
-            let default = shell::set_default_explorer(false);
-            if search.and(default).is_err() {
+            #[cfg(windows)]
+            shell::remove_old_autostart();
+            if shell::set_default_explorer(false).is_err() {
                 std::process::exit(1);
             }
             return Ok(());

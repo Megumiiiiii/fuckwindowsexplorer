@@ -19,24 +19,60 @@ const BACKUP: &str = r"fuckwindowsexplorer\DefaultBackup";
 /// The class Windows launches for Win+E.
 const WIN_E: &str = r"Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}";
 
+/// The same small set rustyfiles (and Files) use: `Folder` covers folders,
+/// drives and "Show in folder"; the class Windows launches for Win+E.
 fn values(exe: &str) -> Vec<(String, &'static str, String)> {
     let open = format!("\"{exe}\" \"%1\"");
     let mut out = Vec::new();
+    let mut command = |key: String, data: String| {
+        out.push((key.clone(), "", data));
+        // An empty DelegateExecute stops the machine-wide COM handler winning.
+        out.push((key, "DelegateExecute", String::new()));
+    };
+    for verb in ["open", "explore"] {
+        command(
+            format!(r"Classes\Folder\shell\{verb}\command"),
+            open.clone(),
+        );
+    }
+    command(
+        format!(r"{WIN_E}\shell\opennewwindow\command"),
+        format!("\"{exe}\""),
+    );
+    out
+}
+
+/// `Directory` helps a few programs that look there, but is only filled in when
+/// nothing else (an editor, another file manager) has claimed it.
+fn directory_values(reg: &impl Registry, exe: &str) -> Vec<(String, &'static str, String)> {
+    let shell = r"Classes\Directory\shell".to_string();
+    let command = r"Classes\Directory\shell\open\command".to_string();
+    let default = reg.get(&shell, "").unwrap_or_default();
+    let taken = !(default.is_empty() || default.eq_ignore_ascii_case("open"))
+        || reg
+            .get(&command, "")
+            .is_some_and(|c| !c.to_lowercase().contains("fuckwindowsexplorer"));
+    if taken {
+        return Vec::new();
+    }
+    vec![
+        (command.clone(), "", format!("\"{exe}\" \"%1\"")),
+        (command, "DelegateExecute", String::new()),
+        (shell, "", "open".into()),
+    ]
+}
+
+/// Everything any version has written, for undoing.
+fn touched() -> Vec<(String, &'static str)> {
+    let mut out: Vec<(String, &'static str)> =
+        values("").into_iter().map(|(k, n, _)| (k, n)).collect();
+    // `Drive` was taken up to 0.6.0.
     for class in [r"Classes\Directory", r"Classes\Drive"] {
         let command = format!(r"{class}\shell\open\command");
-        out.push((command.clone(), "", open.clone()));
-        // An empty DelegateExecute stops the machine-wide COM handler winning.
-        out.push((command, "DelegateExecute", String::new()));
-        out.push((format!(r"{class}\shell"), "", "open".into()));
+        out.push((command.clone(), ""));
+        out.push((command, "DelegateExecute"));
+        out.push((format!(r"{class}\shell"), ""));
     }
-    for verb in ["open", "explore"] {
-        let command = format!(r"Classes\Folder\shell\{verb}\command");
-        out.push((command.clone(), "", open.clone()));
-        out.push((command, "DelegateExecute", String::new()));
-    }
-    let command = format!(r"{WIN_E}\shell\opennewwindow\command");
-    out.push((command.clone(), "", format!("\"{exe}\"")));
-    out.push((command, "DelegateExecute", String::new()));
     out
 }
 
@@ -45,7 +81,11 @@ fn backup_name(key: &str, name: &str) -> String {
 }
 
 pub fn enable(reg: &mut impl Registry, exe: &str) -> Result<(), String> {
-    for (key, name, data) in values(exe) {
+    // Start from a clean slate, so an older, wider setup shrinks to this one.
+    disable(reg)?;
+    let mut wanted = values(exe);
+    wanted.extend(directory_values(reg, exe));
+    for (key, name, data) in wanted {
         let slot = backup_name(&key, name);
         // Keep the first saved state: re-enabling must not overwrite it with ours.
         if reg.get(BACKUP, &slot).is_none() {
@@ -58,8 +98,7 @@ pub fn enable(reg: &mut impl Registry, exe: &str) -> Result<(), String> {
 }
 
 pub fn disable(reg: &mut impl Registry) -> Result<(), String> {
-    // The exe path does not matter here, only which values we touch.
-    for (key, name, _) in values("") {
+    for (key, name) in touched() {
         let slot = backup_name(&key, name);
         let Some(saved) = reg.get(BACKUP, &slot) else {
             continue;
@@ -81,14 +120,6 @@ pub fn disable(reg: &mut impl Registry) -> Result<(), String> {
     reg.delete_if_empty(BACKUP);
     reg.delete_if_empty("fuckwindowsexplorer");
     Ok(())
-}
-
-/// Switched on by an older version that did not take "Show in folder" yet.
-pub fn needs_upgrade(reg: &impl Registry) -> bool {
-    is_enabled(reg)
-        && !reg
-            .get(r"Classes\Folder\shell\open\command", "")
-            .is_some_and(|c| c.to_lowercase().contains("fuckwindowsexplorer"))
 }
 
 pub fn is_enabled(reg: &impl Registry) -> bool {
@@ -118,18 +149,20 @@ mod tests {
         fn delete_if_empty(&mut self, _key: &str) {}
     }
 
+    const EXE: &str = r"C:\b\fuckwindowsexplorer.exe";
+
     #[test]
     fn disable_restores_what_was_there() {
         let mut reg = Fake::default();
-        reg.set(r"Classes\Directory\shell", "", "openinfiles")
+        reg.set(r"Classes\Folder\shell\open\command", "", "other")
             .unwrap();
         let before = reg.clone();
         enable(&mut reg, r"C:\a\fuckwindowsexplorer.exe").unwrap();
-        // Enabling twice (e.g. after an update) keeps the original backup.
-        enable(&mut reg, r"C:\b\fuckwindowsexplorer.exe").unwrap();
+        // Enabling again (after a move) keeps the original as the backup.
+        enable(&mut reg, EXE).unwrap();
         assert!(is_enabled(&reg));
         assert_eq!(
-            reg.get(r"Classes\Drive\shell\open\command", "").unwrap(),
+            reg.get(r"Classes\Folder\shell\open\command", "").unwrap(),
             r#""C:\b\fuckwindowsexplorer.exe" "%1""#
         );
         disable(&mut reg).unwrap();
@@ -138,16 +171,27 @@ mod tests {
     }
 
     #[test]
-    fn an_older_setup_is_completed_and_still_undone_cleanly() {
+    fn someone_elses_directory_verb_is_left_alone() {
         let mut reg = Fake::default();
-        let exe = r"C:\a\fuckwindowsexplorer.exe";
-        enable(&mut reg, exe).unwrap();
-        let folder = r"Classes\Folder\shell\open\command";
-        reg.delete_value(folder, "");
-        assert!(needs_upgrade(&reg));
-        enable(&mut reg, exe).unwrap();
-        assert!(!needs_upgrade(&reg));
+        reg.set(r"Classes\Directory\shell", "", "openinfiles")
+            .unwrap();
+        let before = reg.clone();
+        enable(&mut reg, EXE).unwrap();
+        assert_eq!(
+            reg.get(r"Classes\Directory\shell", "").unwrap(),
+            "openinfiles"
+        );
+        assert!(reg
+            .get(r"Classes\Directory\shell\open\command", "")
+            .is_none());
         disable(&mut reg).unwrap();
-        assert!(reg.0.is_empty(), "{reg:?}");
+        assert_eq!(reg, before);
+    }
+
+    #[test]
+    fn drives_are_never_written() {
+        let mut reg = Fake::default();
+        enable(&mut reg, EXE).unwrap();
+        assert!(reg.0.keys().all(|(k, _)| !k.contains("Drive")));
     }
 }

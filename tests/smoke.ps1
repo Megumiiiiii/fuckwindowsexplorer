@@ -37,6 +37,8 @@ $shots = Join-Path $PWD 'smoke\shots'
 New-Item -ItemType Directory -Force $shots, smoke\Alpha, smoke\Beta | Out-Null
 Set-Content smoke\Beta\hello.txt 'hi'
 $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$settings = Join-Path $env:APPDATA 'fuckwindowsexplorer\settings.json'
+New-Item -ItemType Directory -Force (Split-Path $settings) | Out-Null
 
 function Procs { @(Get-Process fuckwindowsexplorer -ErrorAction SilentlyContinue) }
 function Titles {
@@ -65,7 +67,7 @@ function Open($dir) { Start-Process $exe "`"$((Resolve-Path $dir).Path)`"" }
 
 try {
   # --- with the tray switched on
-  Set-ItemProperty $run 'fuckwindowsexplorer search' "`"$exe`" --search"
+  Set-Content $settings '{"keepInTray":true}'
   Start-Process $exe '--search'
   Expect 'background start: one process' { @(Procs).Count -eq 1 }
   Start-Sleep 8
@@ -90,14 +92,32 @@ try {
   Procs | Stop-Process -Force
   Expect 'stopped' { @(Procs).Count -eq 0 }
 
+  if (Get-ItemProperty $run -Name 'fuckwindowsexplorer search' -ErrorAction SilentlyContinue) {
+    throw 'FAILED: the app registered its own autostart'
+  }
+  Write-Host 'ok   no autostart written'
+
   # --- with the tray switched off
-  Remove-ItemProperty $run 'fuckwindowsexplorer search'
+  Set-Content $settings '{"keepInTray":false}'
   Open smoke\Alpha
   Expect 'plain start opens one window' { @(Explorers).Count -eq 1 }
   Start-Sleep 3; Shot 'one-window'
   CloseAll
   Expect 'closing it ends the process' { @(Procs).Count -eq 0 }
+
+  # --- Replace File Explorer: opening a folder through Windows lands here
+  $folder = 'HKCU:\Software\Classes\Folder\shell\open\command'
+  Start-Process $exe '--set-default' -Wait
+  if (-not (Test-Path $folder)) { throw 'FAILED: --set-default wrote nothing' }
+  Start-Process (Resolve-Path smoke\Beta).Path
+  Expect 'a folder opened by Windows shows in our window' { @(Explorers) -contains 'Beta - File Explorer' }
+  CloseAll
+  Expect 'closed' { @(Procs).Count -eq 0 }
+  Start-Process $exe '--unset-default' -Wait
+  if (Test-Path $folder) { throw 'FAILED: --unset-default left the folder verb' }
+  Write-Host 'ok   switched off again'
 } finally {
+  if (Test-Path $exe) { Start-Process $exe '--unset-default' -Wait }
   Procs | Stop-Process -Force
-  Remove-ItemProperty $run 'fuckwindowsexplorer search' -ErrorAction SilentlyContinue
+  Remove-Item $settings -ErrorAction SilentlyContinue
 }

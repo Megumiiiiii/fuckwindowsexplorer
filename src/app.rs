@@ -402,7 +402,7 @@ impl App {
             history: history::load_history(),
             launcher_open: false,
             launcher: Launcher::default(),
-            search_hotkey: shell::search_hotkey_enabled(),
+            search_hotkey: false,
             tx,
             rx,
             ctx: ctx.clone(),
@@ -419,7 +419,7 @@ impl App {
     /// Follow the process-wide state before drawing.
     pub fn sync(&mut self, indexing: bool, generation: u64, resident: bool) {
         self.indexing = indexing;
-        self.search_hotkey = resident && cfg!(windows);
+        self.search_hotkey = resident;
         if generation != self.generation {
             self.generation = generation;
             self.run_search();
@@ -1220,13 +1220,10 @@ impl App {
                 self.is_default = shell::is_default_explorer();
             }
             Cmd::SetSearchHotkey(on) => {
-                match shell::set_search_hotkey(on) {
-                    Ok(()) if on => self.set_toast("Alt+Space search is on".into(), false),
-                    Ok(()) => self.set_toast("Alt+Space search is off".into(), false),
-                    Err(e) => self.set_toast(e, true),
-                }
-                self.search_hotkey = shell::search_hotkey_enabled();
-                self.requests.push(Request::Resident(self.search_hotkey));
+                self.settings.keep_in_tray = on;
+                self.save_settings();
+                self.search_hotkey = on;
+                self.requests.push(Request::Resident(on));
             }
             Cmd::ToggleDetailsPane => {
                 self.settings.details_pane = !self.settings.details_pane;

@@ -540,29 +540,13 @@ pub fn is_default_explorer() -> bool {
     super::default_app::is_enabled(&UserSoftware)
 }
 
-const RUN_KEY: &str = r"Microsoft\Windows\CurrentVersion\Run";
-const RUN_VALUE: &str = "fuckwindowsexplorer search";
-
-/// Start the tray and Alt+Space search at every sign-in, or stop doing so.
-pub fn set_search_hotkey(on: bool) -> Result<(), String> {
+/// Versions up to 0.6.0 registered their own autostart; take it away.
+pub fn remove_old_autostart() {
     use super::default_app::Registry;
-    let mut reg = UserSoftware;
-    if on {
-        let exe = this_exe()?;
-        reg.set(
-            RUN_KEY,
-            RUN_VALUE,
-            &format!("\"{}\" --search", exe.display()),
-        )?;
-    } else {
-        reg.delete_value(RUN_KEY, RUN_VALUE);
-    }
-    Ok(())
-}
-
-pub fn search_hotkey_enabled() -> bool {
-    use super::default_app::Registry;
-    UserSoftware.get(RUN_KEY, RUN_VALUE).is_some()
+    UserSoftware.delete_value(
+        r"Microsoft\Windows\CurrentVersion\Run",
+        "fuckwindowsexplorer search",
+    );
 }
 
 /// A string value anywhere in the merged class registrations.
@@ -726,13 +710,6 @@ pub fn send_to(target: &super::SendTarget, paths: &[PathBuf]) -> Result<(), Stri
                 Err(format!("Windows could not start {}", target.label))
             }
         }
-    }
-}
-
-/// Complete an older Win+E replacement with the keys added since.
-pub fn upgrade_default_explorer() {
-    if super::default_app::needs_upgrade(&UserSoftware) {
-        let _ = set_default_explorer(true);
     }
 }
 

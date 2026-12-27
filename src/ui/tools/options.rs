@@ -71,7 +71,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         if switch(
             ui,
             "Keep in the tray when closed",
-            "X closes the window, Alt+Space keeps working from the tray. Starts with Windows.",
+            "X closes the window, Alt+Space keeps working. Start with Windows is chosen in Setup.",
             app.search_hotkey,
         ) {
             app.cmds.push(Cmd::SetSearchHotkey(!app.search_hotkey));

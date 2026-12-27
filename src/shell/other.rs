@@ -120,14 +120,6 @@ pub fn is_default_explorer() -> bool {
     false
 }
 
-pub fn set_search_hotkey(_on: bool) -> Result<(), String> {
-    Err("The Alt+Space search is only installable on Windows".into())
-}
-
-pub fn search_hotkey_enabled() -> bool {
-    false
-}
-
 pub fn send_targets() -> Vec<super::SendTarget> {
     Vec::new()
 }

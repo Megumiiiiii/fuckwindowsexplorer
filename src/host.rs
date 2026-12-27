@@ -18,6 +18,7 @@ use crate::app::{self, App, Request};
 use crate::indexer;
 use crate::launcher::{self, InstalledApp};
 use crate::models::{CompactIndex, Location, Tool};
+use crate::purge::history;
 use crate::shell;
 use crate::thumbnails::ThumbnailManager;
 use crate::ui::launcher_view::{Event, Launcher, Outcome, WIDTH};
@@ -167,8 +168,6 @@ impl Host {
         if let Some(start) = open {
             host.open(start);
         }
-        #[cfg(windows)]
-        shell::upgrade_default_explorer();
         host
     }
 
@@ -465,7 +464,8 @@ impl eframe::App for Host {
 /// Run until the last window closes, or forever when kept in the tray.
 /// `arg` is `None` for a background start at sign-in.
 pub fn run(arg: Option<OsString>) -> eframe::Result<()> {
-    let resident = shell::search_hotkey_enabled() || cfg!(not(windows));
+    // A background start is the sign-in shortcut Setup made: stay around.
+    let resident = arg.is_none() || history::load_settings().keep_in_tray || cfg!(not(windows));
     let open = arg.map(|a| Start {
         location: start_location(&a.to_string_lossy()),
         select: Vec::new(),

@@ -25,11 +25,15 @@ WizardStyle=modern
 ; The hidden search process ignores a polite close.
 CloseApplications=force
 
+[Tasks]
+Name: "startup"; Description: "Start with Windows (tray and Alt+Space search)"; Flags: unchecked
+
 [Files]
 Source: "..\target\release\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"
+Name: "{userstartup}\{#AppName}"; Filename: "{app}\{#AppExe}"; Parameters: "--search"; Tasks: startup
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "Launch {#AppName}"; Flags: nowait postinstall skipifsilent
