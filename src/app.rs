@@ -18,10 +18,11 @@ use crate::models::{
     StorageNode, Tool, TrashMoveRequest, TrashMoveResult, ViewMode,
 };
 use crate::purge::{disk, finders, history, safety, scanner};
-use crate::shell::{self, ExplorerPrefs, FileOp, FileOpKind};
+use crate::shell::{self, ExplorerPrefs, FileOp, FileOpKind, SendTarget};
 use crate::thumbnails::{is_image_ext, ThumbnailManager};
 use crate::ui;
 use crate::ui::launcher_view::{Launcher, Outcome};
+use crate::views;
 
 /// Everything the UI can ask for. Views only push these; `run` carries them
 /// out after drawing, so no view mutates what it is iterating.
@@ -81,6 +82,7 @@ pub enum Cmd {
     ExtractHere(PathBuf, bool),
     Compress(Vec<PathBuf>),
     SetWallpaper(PathBuf),
+    SendTo(SendTarget, Vec<PathBuf>),
 
     FocusAddress,
     FocusSearch,
@@ -151,6 +153,8 @@ pub struct App {
     pub toast: Option<(String, bool, Instant)>,
     /// Whether Win+E and folders currently open here.
     pub is_default: bool,
+    /// "Send to" entries, cached while the context menu is open.
+    pub send_targets: Option<Vec<SendTarget>>,
     /// Items cut to the clipboard are drawn faded.
     pub cut_paths: HashSet<PathBuf>,
     undo: Vec<Undo>,
@@ -180,6 +184,7 @@ pub struct App {
     pub map_root: String,
     pub scanning_map: bool,
     pub map_result: Option<StorageNode>,
+    pub map_selected: HashSet<String>,
     pub history: Vec<RemovalSession>,
 
     /// The in-window search overlay.
@@ -336,6 +341,7 @@ impl App {
             preview_cache: None,
             toast: None,
             is_default: shell::is_default_explorer(),
+            send_targets: None,
             cut_paths: HashSet::new(),
             undo: Vec::new(),
             typeahead: (String::new(), Instant::now()),
@@ -360,6 +366,7 @@ impl App {
             map_root: home_str,
             scanning_map: false,
             map_result: None,
+            map_selected: HashSet::new(),
             history: history::load_history(),
             launcher_open: false,
             launcher: Launcher::default(),
@@ -370,6 +377,14 @@ impl App {
         };
 
         app.open_tab(start);
+        // An update or a crash may have left the tray process stopped; a second
+        // one exits at once.
+        #[cfg(windows)]
+        if app.search_hotkey {
+            if let Ok(exe) = std::env::current_exe() {
+                let _ = std::process::Command::new(exe).arg("--search").spawn();
+            }
+        }
 
         // Everything slow happens off the UI thread so the window is instant.
         app.spawn(|tx| {
@@ -525,6 +540,14 @@ impl App {
             }
         }
 
+        if let Some(v) = location.path().and_then(|p| views::load(&views::file(), p)) {
+            let tab = self.tab_mut();
+            tab.view_mode = v.view;
+            tab.sort_col = v.sort;
+            tab.sort_dir = v.dir;
+            tab.group_by = v.group;
+        }
+
         match location {
             Location::Folder(_) => self.load_active(),
             Location::ThisPc => self.drives = disk::list_drives(),
@@ -605,6 +628,22 @@ impl App {
             }
             let _ = tx.send(BgMessage::SearchDone(id, query, hits));
         });
+    }
+
+    fn remember_view(&mut self) {
+        let tab = self.tab();
+        let Some(dir) = tab.location.path() else {
+            return;
+        };
+        let view = views::FolderView {
+            view: tab.view_mode,
+            sort: tab.sort_col,
+            dir: tab.sort_dir,
+            group: tab.group_by,
+        };
+        if let Err(e) = views::save(&views::file(), dir, view) {
+            self.set_toast(format!("Could not remember this view: {e}"), true);
+        }
     }
 
     fn sort_active(&mut self) {
@@ -1095,7 +1134,10 @@ impl App {
                     .collect();
             }
 
-            Cmd::SetView(v) => self.tab_mut().view_mode = v,
+            Cmd::SetView(v) => {
+                self.tab_mut().view_mode = v;
+                self.remember_view();
+            }
             Cmd::SortBy(col) => {
                 let tab = self.tab_mut();
                 if tab.sort_col == col {
@@ -1108,15 +1150,18 @@ impl App {
                     tab.sort_dir = SortDir::Asc;
                 }
                 self.sort_active();
+                self.remember_view();
             }
             Cmd::SetSortDir(d) => {
                 self.tab_mut().sort_dir = d;
                 self.sort_active();
+                self.remember_view();
             }
             Cmd::SetGroup(g) => {
                 let tab = self.tab_mut();
                 tab.group_by = g;
                 tab.collapsed.clear();
+                self.remember_view();
             }
             Cmd::ToggleHidden => {
                 self.settings.hidden_items = Some(!self.show_hidden());
@@ -1199,6 +1244,11 @@ impl App {
                 });
                 let _ = tx.send(BgMessage::ActionDone(res));
             }),
+            Cmd::SendTo(target, paths) => {
+                if let Err(e) = shell::send_to(&target, &paths) {
+                    self.set_toast(e, true);
+                }
+            }
             Cmd::SetWallpaper(p) => {
                 if let Err(e) = explorer::set_desktop_wallpaper(&p) {
                     self.set_toast(e, true);
@@ -1441,6 +1491,7 @@ impl App {
                 }
                 BgMessage::TrashDone(res) => {
                     self.history = history::load_history();
+                    self.forget_removed();
                     if res.moved_count > 0 {
                         let msg = format!(
                             "Moved {} items to Recycle Bin ({})",
@@ -1456,6 +1507,28 @@ impl App {
                     }
                 }
             }
+        }
+    }
+
+    /// Drop whatever no longer exists from the disk tool results.
+    fn forget_removed(&mut self) {
+        let exists = |p: &str| Path::new(p).exists();
+        if let Some(scan) = &mut self.cleanup_result {
+            for c in &mut scan.categories {
+                c.items.retain(|i| exists(&i.path));
+                c.total_bytes = c.items.iter().map(|i| i.size_bytes).sum();
+            }
+            scan.categories
+                .retain(|c| !c.items.is_empty() || !c.skipped_running.is_empty());
+        }
+        self.large_results.retain(|f| exists(&f.path));
+        for g in &mut self.dup_results {
+            g.copies.retain(|c| exists(&c.path));
+            g.reclaimable_bytes = g.size_bytes * g.copies.len().saturating_sub(1) as u64;
+        }
+        self.dup_results.retain(|g| g.copies.len() > 1);
+        if let Some(node) = &mut self.map_result {
+            node.children.retain(|c| exists(&c.path));
         }
     }
 
@@ -1602,6 +1675,12 @@ impl eframe::App for App {
             }
         }
 
+        #[cfg(windows)]
+        if shell::drag_out::take_handed_over() {
+            self.drag.paths.clear();
+            self.rubber_origin = None;
+        }
+
         // External drag-and-drop from other programs copies into this folder.
         let dropped: Vec<PathBuf> = ctx.input(|i| {
             i.raw
@@ -1610,6 +1689,12 @@ impl eframe::App for App {
                 .map(|f| f.path().to_path_buf())
                 .collect()
         });
+        // A file dragged out and back into its own folder stays as it is.
+        let here = self.current_dir().map(Path::to_path_buf);
+        let dropped: Vec<PathBuf> = dropped
+            .into_iter()
+            .filter(|p| p.parent() != here.as_deref())
+            .collect();
         if let (false, Some(dir)) = (dropped.is_empty(), self.current_dir()) {
             let dir = dir.to_path_buf();
             self.cmds.push(Cmd::Transfer(dropped, dir, false));

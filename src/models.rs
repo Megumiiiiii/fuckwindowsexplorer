@@ -17,7 +17,7 @@ pub struct DirEntryItem {
     pub modified_secs: i64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SortColumn {
     Name,
     Size,
@@ -25,14 +25,14 @@ pub enum SortColumn {
     Modified,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SortDir {
     Asc,
     Desc,
 }
 
 /// Explorer's eight layouts, in the order of its View menu (Ctrl+Shift+1..8).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ViewMode {
     ExtraLargeIcons,
     LargeIcons,
@@ -70,7 +70,7 @@ impl ViewMode {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum GroupBy {
     None,
     Name,

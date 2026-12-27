@@ -175,6 +175,13 @@ pub fn status_bar(app: &mut App, ui: &mut egui::Ui) {
         x += 11.0;
     };
 
+    // The disk tools have their own totals on the page.
+    if matches!(tab.location, crate::models::Location::Tool(_)) {
+        if let Some((msg, _, _)) = &app.toast {
+            segment(ui, msg, p.dim);
+        }
+        return;
+    }
     let count = match tab.location {
         crate::models::Location::ThisPc => app.drives.len(),
         crate::models::Location::Gallery => app.gallery.len(),

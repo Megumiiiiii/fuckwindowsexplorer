@@ -1,16 +1,6 @@
 use chrono::{DateTime, Local};
 use eframe::egui::Color32;
 
-// Accent colours of the disk tool pages; the Explorer chrome uses `ui::style`.
-pub const TEXT_MUTED: Color32 = Color32::from_rgb(128, 128, 128);
-pub const ACCENT: Color32 = Color32::from_rgb(0, 120, 212);
-pub const SUCCESS: Color32 = Color32::from_rgb(16, 137, 62);
-pub const WARNING: Color32 = Color32::from_rgb(202, 118, 0);
-pub const PURPLE: Color32 = Color32::from_rgb(134, 90, 214);
-pub const CYAN: Color32 = Color32::from_rgb(0, 140, 158);
-pub const PINK: Color32 = Color32::from_rgb(196, 72, 140);
-pub const ORANGE: Color32 = Color32::from_rgb(214, 105, 36);
-
 pub fn format_bytes(bytes: u64) -> String {
     const KB: f64 = 1024.0;
     const MB: f64 = KB * 1024.0;
@@ -55,7 +45,7 @@ pub fn parse_hex_color(hex: &str) -> Color32 {
             return Color32::from_rgb(r, g, b);
         }
     }
-    TEXT_MUTED
+    Color32::GRAY
 }
 
 #[cfg(test)]

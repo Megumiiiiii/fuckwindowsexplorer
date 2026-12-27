@@ -3,24 +3,19 @@
 use eframe::egui::{self, Align2, Frame, Margin, Panel, Pos2, Rect, Stroke};
 
 pub mod chrome;
-pub mod cleanup_view;
 pub mod content;
-pub mod duplicates_view;
-pub mod history_view;
 pub mod keys;
-pub mod large_files_view;
 pub mod launcher_view;
 pub mod menus;
 pub mod pages;
 pub mod panes;
-pub mod settings_view;
 pub mod sidebar;
-pub mod storage_map_view;
 pub mod style;
+pub mod tools;
 pub mod widgets;
 
 use crate::app::{App, Cmd};
-use crate::models::{Location, Tool};
+use crate::models::Location;
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
@@ -91,19 +86,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 Location::ThisPc => pages::this_pc(app, ui),
                 Location::Home => pages::home(app, ui),
                 Location::Gallery => pages::gallery(app, ui),
-                Location::Tool(tool) => {
-                    Frame::new().inner_margin(Margin::same(16)).show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = 4.0;
-                        match tool {
-                            Tool::CleanUp => cleanup_view::show_cleanup(app, ui),
-                            Tool::Duplicates => duplicates_view::show_duplicates(app, ui),
-                            Tool::LargeFiles => large_files_view::show_large_files(app, ui),
-                            Tool::StorageMap => storage_map_view::show_storage_map(app, ui),
-                            Tool::History => history_view::show_history(app, ui),
-                            Tool::Settings => settings_view::show_settings(app, ui),
-                        }
-                    });
-                }
+                Location::Tool(tool) => tools::show(app, ui, tool),
             }
         });
 
@@ -141,6 +124,8 @@ fn launcher_overlay(app: &mut App, ctx: &egui::Context) {
 
 /// Draw the drag ghost, and drop on release.
 fn finish_drag(app: &mut App, ctx: &egui::Context) {
+    #[cfg(windows)]
+    crate::shell::drag_out::arm(&app.drag.paths);
     if app.drag.paths.is_empty() {
         return;
     }

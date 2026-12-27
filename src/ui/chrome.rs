@@ -19,7 +19,9 @@ fn location_icon(app: &mut App, ui: &egui::Ui, rect: Rect, location: &Location) 
         Location::Home => glyph_at(ui, rect.center(), glyph::HOME, 14.0, p.accent),
         Location::Gallery => glyph_at(ui, rect.center(), glyph::GALLERY, 14.0, p.accent),
         Location::ThisPc => glyph_at(ui, rect.center(), glyph::PC, 14.0, p.accent),
-        Location::Tool(_) => glyph_at(ui, rect.center(), glyph::MORE, 14.0, p.dim),
+        Location::Tool(tool) => {
+            glyph_at(ui, rect.center(), style::tool_glyph(*tool), 14.0, p.accent)
+        }
     }
 }
 
@@ -767,23 +769,19 @@ pub fn command_bar(app: &mut App, ui: &mut egui::Ui) {
             if menu_row(
                 ui,
                 glyph::SEARCH,
-                "Alt+Space search",
-                "",
+                "X keeps it in the tray",
+                "Alt+Space",
                 app.search_hotkey,
                 cfg!(windows),
             ) {
                 app.cmds.push(Cmd::SetSearchHotkey(!app.search_hotkey));
             }
-            submenu(ui, glyph::DRIVE, "Disk tools", |ui| {
-                for tool in Tool::ALL {
-                    if menu_row(ui, "", tool.label(), "", false, true) {
-                        app.cmds.push(Cmd::Go(Location::Tool(tool)));
-                    }
-                }
-                if menu_row(ui, "", "Quick search", "Alt+Space", false, true) {
-                    app.cmds.push(Cmd::Launcher);
-                }
-            });
+            if menu_row(ui, glyph::SEARCH, "Quick search", "Alt+Space", false, true) {
+                app.cmds.push(Cmd::Launcher);
+            }
+            if menu_row(ui, glyph::SETTINGS, "Options", "", false, true) {
+                app.cmds.push(Cmd::Go(Location::Tool(Tool::Settings)));
+            }
         });
 
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

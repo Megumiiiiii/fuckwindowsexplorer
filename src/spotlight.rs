@@ -138,21 +138,28 @@ impl Spotlight {
             self.refreshing = false;
             self.refreshed = Instant::now();
         }
-        while self.pressed.try_recv().is_ok() {
-            #[cfg(windows)]
-            let visible = self.window.is_some_and(|w| w.is_shown());
-            #[cfg(not(windows))]
-            let visible = !self.visible;
-            self.visible = visible;
-            if visible {
-                self.shown_at = Instant::now();
-                self.launcher.reset();
-                if !self.refreshing && self.refreshed.elapsed() > STALE {
-                    self.refreshing = true;
-                    let (tx, rx) = mpsc::channel();
-                    self.index_ready = rx;
-                    rebuild(tx, ctx.clone(), false);
-                }
+        #[cfg(windows)]
+        let summoned = shell::search_window::take_summoned();
+        #[cfg(not(windows))]
+        let summoned = self.pressed.try_recv().is_ok();
+        #[cfg(windows)]
+        while self.pressed.try_recv().is_ok() {}
+        #[cfg(windows)]
+        {
+            self.visible = self.window.is_some_and(|w| w.is_shown());
+        }
+        #[cfg(not(windows))]
+        {
+            self.visible |= summoned;
+        }
+        if summoned {
+            self.shown_at = Instant::now();
+            self.launcher.reset();
+            if !self.refreshing && self.refreshed.elapsed() > STALE {
+                self.refreshing = true;
+                let (tx, rx) = mpsc::channel();
+                self.index_ready = rx;
+                rebuild(tx, ctx.clone(), false);
             }
         }
     }

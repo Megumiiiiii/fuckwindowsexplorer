@@ -15,8 +15,9 @@ use windows::Win32::System::DataExchange::{
 };
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegDeleteKeyValueW, RegDeleteKeyW, RegGetValueW, RegOpenKeyExW, RegQueryInfoKeyW,
-    RegSetKeyValueW, HKEY, HKEY_CURRENT_USER, KEY_READ, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
+    RegCloseKey, RegDeleteKeyValueW, RegDeleteKeyW, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW,
+    RegQueryInfoKeyW, RegSetKeyValueW, HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, KEY_READ,
+    REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
 use windows::Win32::UI::Shell::{
@@ -567,4 +568,168 @@ pub fn set_search_hotkey(on: bool) -> Result<(), String> {
 pub fn search_hotkey_enabled() -> bool {
     use super::default_app::Registry;
     UserSoftware.get(RUN_KEY, RUN_VALUE).is_some()
+}
+
+/// A string value anywhere in the merged class registrations.
+fn classes_value(key: &str, name: &str) -> Option<String> {
+    let (key, name) = (HSTRING::from(key), HSTRING::from(name));
+    let mut buf = [0u16; 2048];
+    let mut size = std::mem::size_of_val(&buf) as u32;
+    let res = unsafe {
+        RegGetValueW(
+            HKEY_CLASSES_ROOT,
+            &key,
+            &name,
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr().cast()),
+            Some(&mut size),
+        )
+    };
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(0);
+    (res.is_ok() && len > 0).then(|| String::from_utf16_lossy(&buf[..len]))
+}
+
+fn classes_subkeys(key: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut handle = HKEY::default();
+    unsafe {
+        let key = HSTRING::from(key);
+        if RegOpenKeyExW(HKEY_CLASSES_ROOT, &key, None, KEY_READ, &mut handle).is_err() {
+            return out;
+        }
+        for index in 0.. {
+            let mut name = [0u16; 256];
+            let mut len = name.len() as u32;
+            let res = RegEnumKeyExW(
+                handle,
+                index,
+                Some(windows::core::PWSTR(name.as_mut_ptr())),
+                &mut len,
+                None,
+                None,
+                None,
+                None,
+            );
+            if res.is_err() {
+                break;
+            }
+            out.push(String::from_utf16_lossy(&name[..len as usize]));
+        }
+        let _ = RegCloseKey(handle);
+    }
+    out
+}
+
+pub fn send_targets() -> Vec<super::SendTarget> {
+    use super::{is_favourite, SendKind, SendTarget};
+    let mut out: Vec<SendTarget> = Vec::new();
+
+    for (class, files, folders) in [
+        ("*", true, false),
+        ("Directory", false, true),
+        ("AllFilesystemObjects", true, true),
+    ] {
+        let shell = format!(r"{class}\shell");
+        for verb in classes_subkeys(&shell) {
+            let key = format!(r"{shell}\{verb}");
+            let label = classes_value(&key, "")
+                .or_else(|| classes_value(&key, "MUIVerb"))
+                .unwrap_or_else(|| verb.clone())
+                .replace('&', "");
+            let wanted = label.to_lowercase().starts_with("send to") || is_favourite(&label);
+            if !wanted {
+                continue;
+            }
+            let Some(command) = classes_value(&format!(r"{key}\command"), "") else {
+                continue;
+            };
+            match out.iter_mut().find(|t| t.label == label) {
+                Some(t) => {
+                    t.files |= files;
+                    t.folders |= folders;
+                }
+                None => out.push(SendTarget {
+                    label,
+                    kind: SendKind::Command(command),
+                    pinned: true,
+                    files,
+                    folders,
+                }),
+            }
+        }
+    }
+
+    let send_to = dirs::config_dir().map(|d| d.join(r"Microsoft\Windows\SendTo"));
+    let entries = send_to.and_then(|d| std::fs::read_dir(d).ok());
+    for path in entries.into_iter().flatten().flatten().map(|e| e.path()) {
+        let runnable = path.extension().is_some_and(|x| {
+            ["lnk", "exe", "bat", "cmd"]
+                .iter()
+                .any(|k| x.eq_ignore_ascii_case(k))
+        });
+        let Some(name) = path.file_stem().map(|s| s.to_string_lossy().into_owned()) else {
+            continue;
+        };
+        if !runnable {
+            continue;
+        }
+        let pinned = is_favourite(&name);
+        let label = if pinned {
+            format!("Send to {}", name.trim_start_matches("Send to "))
+        } else {
+            name
+        };
+        if !out.iter().any(|t| t.label.eq_ignore_ascii_case(&label)) {
+            out.push(SendTarget {
+                label,
+                kind: SendKind::Shortcut(path),
+                pinned,
+                files: true,
+                folders: true,
+            });
+        }
+    }
+    out.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()));
+    out
+}
+
+pub fn send_to(target: &super::SendTarget, paths: &[PathBuf]) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    match &target.kind {
+        super::SendKind::Command(command) => {
+            for path in paths {
+                let (program, args) = super::command_for(command, &path.to_string_lossy())
+                    .ok_or("This menu entry has a command that cannot be read")?;
+                std::process::Command::new(program)
+                    .raw_arg(args)
+                    .spawn()
+                    .map_err(|e| format!("{}: {e}", target.label))?;
+            }
+            Ok(())
+        }
+        super::SendKind::Shortcut(link) => {
+            let args: Vec<String> = paths
+                .iter()
+                .map(|p| format!("\"{}\"", p.display()))
+                .collect();
+            let file = wide(link.as_os_str());
+            let params = HSTRING::from(args.join(" "));
+            let res = unsafe {
+                ShellExecuteW(
+                    None,
+                    PCWSTR::null(),
+                    PCWSTR(file.as_ptr()),
+                    &params,
+                    PCWSTR::null(),
+                    SW_SHOWNORMAL,
+                )
+            };
+            if res.0 as usize > 32 {
+                Ok(())
+            } else {
+                Err(format!("Windows could not start {}", target.label))
+            }
+        }
+    }
 }

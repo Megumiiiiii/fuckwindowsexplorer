@@ -73,6 +73,18 @@ pub fn pal(ui: &egui::Ui) -> Palette {
     }
 }
 
+pub fn tool_glyph(tool: crate::models::Tool) -> &'static str {
+    use crate::models::Tool;
+    match tool {
+        Tool::CleanUp => glyph::CLEAN,
+        Tool::Duplicates => glyph::COPY,
+        Tool::LargeFiles => glyph::DOCUMENT,
+        Tool::StorageMap => glyph::DRIVE,
+        Tool::History => glyph::UNDO,
+        Tool::Settings => glyph::SETTINGS,
+    }
+}
+
 /// Segoe Fluent Icons code points (Segoe MDL2 Assets shares them).
 pub mod glyph {
     pub const BACK: &str = "\u{E72B}";
@@ -123,6 +135,8 @@ pub mod glyph {
     pub const LINK: &str = "\u{E71B}";
     pub const DETAILS: &str = "\u{EA37}";
     pub const TILES: &str = "\u{E80A}";
+    pub const CLEAN: &str = "\u{EA99}";
+    pub const SETTINGS: &str = "\u{E713}";
     pub const UNDO: &str = "\u{E7A7}";
 }
 

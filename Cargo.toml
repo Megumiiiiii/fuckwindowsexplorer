@@ -1,6 +1,6 @@
 [package]
 name = "fuckwindowsexplorer"
-version = "0.3.0"
+version = "0.4.0"
 description = "Blazing-fast, low-RAM pure-Rust Windows Explorer replacement with instant disk search and Purge junk/duplicate cleaner."
 authors = ["Megumii"]
 license = "MIT"
@@ -8,7 +8,6 @@ edition = "2021"
 
 [dependencies]
 eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow"] }
-egui_extras = "0.38"
 raw-window-handle = "0.6"
 notify = "8"
 serde = { version = "1", features = ["derive"] }
@@ -37,6 +36,7 @@ windows = { version = "0.62", features = [
     "Win32_System_DataExchange",
     "Win32_System_Memory",
     "Win32_System_Ole",
+    "Win32_System_SystemServices",
     "Win32_System_Registry",
     "Win32_System_Threading",
     "Win32_System_Time",

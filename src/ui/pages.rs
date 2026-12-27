@@ -15,6 +15,9 @@ fn select_open(app: &mut App, resp: &egui::Response, path: &std::path::Path) {
         app.tab_mut().select_only(path.to_path_buf());
         app.preview_cache = None;
     }
+    if resp.drag_started_by(egui::PointerButton::Primary) {
+        app.drag.paths = vec![path.to_path_buf()];
+    }
     if resp.double_clicked() {
         app.cmds.push(Cmd::Open(path.to_path_buf(), false));
     }
@@ -138,7 +141,7 @@ pub fn home(app: &mut App, ui: &mut egui::Ui) {
 
 fn recent_row(app: &mut App, ui: &mut egui::Ui, e: &DirEntryItem) {
     let width = ui.available_width();
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, 32.0), CLICK);
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, 32.0), click_drag());
     if !ui.is_rect_visible(rect) {
         return;
     }
@@ -197,7 +200,7 @@ pub fn gallery(app: &mut App, ui: &mut egui::Ui) {
                     let end = (start + cols).min(app.gallery.len());
                     for i in start..end {
                         let e = app.gallery[i].clone();
-                        let (rect, resp) = ui.allocate_exact_size(Vec2::splat(side), CLICK);
+                        let (rect, resp) = ui.allocate_exact_size(Vec2::splat(side), click_drag());
                         let selected = app.tab().selected.contains(&e.path);
                         item_background(ui, rect, &resp, selected);
                         preview_image(

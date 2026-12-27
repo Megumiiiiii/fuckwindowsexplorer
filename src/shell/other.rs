@@ -127,3 +127,11 @@ pub fn set_search_hotkey(_on: bool) -> Result<(), String> {
 pub fn search_hotkey_enabled() -> bool {
     false
 }
+
+pub fn send_targets() -> Vec<super::SendTarget> {
+    Vec::new()
+}
+
+pub fn send_to(_target: &super::SendTarget, _paths: &[PathBuf]) -> Result<(), String> {
+    Ok(())
+}

@@ -10,6 +10,9 @@ use std::sync::Mutex;
 
 #[cfg_attr(not(windows), allow(dead_code))]
 pub mod default_app;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod send;
+pub use send::*;
 
 #[cfg(windows)]
 mod win;
@@ -18,6 +21,8 @@ pub use win::*;
 
 #[cfg(windows)]
 pub mod context_menu;
+#[cfg(windows)]
+pub mod drag_out;
 #[cfg(windows)]
 pub mod frame;
 #[cfg(windows)]

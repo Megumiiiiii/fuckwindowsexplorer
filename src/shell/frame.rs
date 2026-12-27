@@ -160,6 +160,11 @@ unsafe extern "system" fn proc_(
                 let _ = TrackMouseEvent(&mut tme);
             }
         }
+        // Left button held: a file drag may be leaving the window.
+        WM_MOUSEMOVE if wp.0 & 1 != 0 => {
+            MAX_HOVER.store(false, Ordering::Relaxed);
+            super::drag_out::on_drag_move(hwnd);
+        }
         WM_NCMOUSELEAVE | WM_MOUSEMOVE => {
             if MAX_HOVER.swap(false, Ordering::Relaxed) {
                 repaint();

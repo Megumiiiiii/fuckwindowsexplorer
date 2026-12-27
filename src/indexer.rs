@@ -15,7 +15,12 @@ fn cache_file() -> PathBuf {
 }
 
 pub fn cache_age() -> Option<std::time::Duration> {
-    std::fs::metadata(cache_file()).ok()?.modified().ok()?.elapsed().ok()
+    std::fs::metadata(cache_file())
+        .ok()?
+        .modified()
+        .ok()?
+        .elapsed()
+        .ok()
 }
 
 pub fn load_cached_index() -> CompactIndex {

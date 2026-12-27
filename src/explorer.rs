@@ -155,16 +155,29 @@ pub fn is_archive_ext(ext: &str) -> bool {
     )
 }
 
+/// Folder name an archive unpacks into: "a.tar.gz" and "a.zip" give "a".
+pub fn archive_stem(archive: &Path) -> String {
+    let stem = archive
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "Extracted".into());
+    match stem.to_ascii_lowercase().ends_with(".tar") {
+        true => stem[..stem.len() - 4].to_string(),
+        false => stem,
+    }
+}
+
 pub fn extract_archive(archive_path: &Path, into_subfolder: bool) -> Result<PathBuf, String> {
     let parent = archive_path
         .parent()
         .ok_or_else(|| "Archive has no parent directory.".to_string())?;
     let dest = if into_subfolder {
-        let stem = archive_path
-            .file_stem()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_else(|| "Extracted".to_string());
-        parent.join(stem)
+        // Never merge into something that is already there.
+        parent.join(crate::shell::unused_name(
+            parent,
+            &archive_stem(archive_path),
+            "",
+        ))
     } else {
         parent.to_path_buf()
     };
@@ -185,6 +198,20 @@ pub fn extract_archive(archive_path: &Path, into_subfolder: bool) -> Result<Path
                 .status()
                 .map_err(|e| e.to_string())?;
             if status.success() {
+                return Ok(dest);
+            }
+        }
+
+        let winrar = Path::new(r"C:\Program Files\WinRAR\WinRAR.exe");
+        if winrar.exists() {
+            let mut target = dest.clone().into_os_string();
+            target.push("\\");
+            let status = std::process::Command::new(winrar)
+                .args(["x", "-y"])
+                .arg(archive_path)
+                .arg(target)
+                .status();
+            if matches!(status, Ok(s) if s.success()) {
                 return Ok(dest);
             }
         }
@@ -222,6 +249,9 @@ pub fn extract_archive(archive_path: &Path, into_subfolder: bool) -> Result<Path
             if ps_status.success() {
                 return Ok(dest);
             }
+        }
+        if into_subfolder {
+            let _ = std::fs::remove_dir(&dest);
         }
         Err(format!(
             "Could not extract {}. Install 7-Zip for full archive support.",
@@ -392,6 +422,12 @@ pub fn group_label(e: &DirEntryItem, by: GroupBy, now: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn archive_folder_drops_both_tar_extensions() {
+        assert_eq!(archive_stem(Path::new("/x/pack.tar.gz")), "pack");
+        assert_eq!(archive_stem(Path::new("/x/My Files.rar")), "My Files");
+    }
 
     fn entry(name: &str, is_dir: bool, size: u64) -> DirEntryItem {
         DirEntryItem {

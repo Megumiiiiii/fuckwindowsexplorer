@@ -12,12 +12,12 @@ A **100% pure-Rust** Windows Explorer replacement that merges **fuckwindowsexplo
 - **The real Windows pieces**: system icons and thumbnails, Segoe UI and Segoe Fluent Icons, `IFileOperation` for copy/move/delete (native progress and conflict dialogs), the shared file clipboard, and "Show more options" opening the classic shell menu.
 - **Two separate switches** (Options):
   - *Replace File Explorer*: Win+E, folders and drives open here.
-  - *Alt+Space search*: a floating Spotlight-style search that starts with Windows.
-- **Instant search** from a multi-core disk index, and the Purge disk tools under `…` > Disk tools.
+  - *Keep in the tray when closed*: X closes the window, a tray icon keeps the Alt+Space search alive (also starts with Windows).
+- **Instant search** from a multi-core disk index, and the Purge disk tools at the bottom of the navigation pane.
+- Drag files out into browsers and chats, per-folder view settings, "Send to" apps in the context menu, extract to a folder named after the archive.
 
 ### Not the same as Explorer (yet)
 
-- Files cannot be dragged out into other programs.
 - Network locations, Recycle Bin and Control Panel open in Windows' own Explorer.
 - "Show in folder" from browsers and other apps still opens Windows' Explorer.
 

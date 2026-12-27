@@ -12,6 +12,7 @@ mod spotlight;
 mod theme;
 mod thumbnails;
 mod ui;
+mod views;
 
 use eframe::egui;
 use models::{Location, Tool};

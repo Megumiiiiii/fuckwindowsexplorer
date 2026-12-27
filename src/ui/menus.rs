@@ -10,6 +10,7 @@ use super::widgets::{self, *};
 use crate::app::{App, Cmd};
 use crate::explorer;
 use crate::models::Location;
+use crate::shell::{self, SendTarget};
 use crate::thumbnails::is_image_ext;
 
 /// The Cut / Copy / … strip at the top of an item menu.
@@ -49,6 +50,37 @@ fn icon_strip(app: &mut App, ui: &mut egui::Ui, buttons: &[(&str, &str, bool, Cm
 fn entry(app: &mut App, ui: &mut egui::Ui, g: &str, label: &str, key: &str, cmd: Cmd) {
     if menu_row(ui, g, label, key, false, true) {
         app.cmds.push(cmd);
+    }
+}
+
+fn shorten(name: &str, max: usize) -> String {
+    match name.chars().count() > max {
+        true => name.chars().take(max - 1).chain(['\u{2026}']).collect(),
+        false => name.to_string(),
+    }
+}
+
+/// "Send to Icyteru", Telegram and friends, without "Show more options".
+fn send_items(app: &mut App, ui: &mut egui::Ui, selection: &[PathBuf]) {
+    let targets = app
+        .send_targets
+        .get_or_insert_with(shell::send_targets)
+        .clone();
+    let has_dir = selection.iter().any(|p| p.is_dir());
+    let has_file = selection.iter().any(|p| p.is_file());
+    let fits = |t: &SendTarget| (!has_dir || t.folders) && (!has_file || t.files);
+    for t in targets.iter().filter(|t| t.pinned && fits(t)) {
+        let cmd = Cmd::SendTo(t.clone(), selection.to_vec());
+        entry(app, ui, glyph::SHARE, &t.label, "", cmd);
+    }
+    let others: Vec<&SendTarget> = targets.iter().filter(|t| !t.pinned && fits(t)).collect();
+    if !others.is_empty() {
+        submenu(ui, glyph::SHARE, "Send to", |ui| {
+            for t in others {
+                let cmd = Cmd::SendTo(t.clone(), selection.to_vec());
+                entry(app, ui, "", &t.label, "", cmd);
+            }
+        });
     }
 }
 
@@ -149,11 +181,12 @@ fn item_menu(app: &mut App, ui: &mut egui::Ui, path: &Path) {
             );
         }
         if explorer::is_archive_ext(&ext) {
+            let folder = explorer::archive_stem(path);
             entry(
                 app,
                 ui,
                 glyph::ZIP,
-                "Extract All...",
+                &format!("Extract to \"{}\\\"", shorten(&folder, 22)),
                 "",
                 Cmd::ExtractHere(path.to_path_buf(), true),
             );
@@ -167,6 +200,7 @@ fn item_menu(app: &mut App, ui: &mut egui::Ui, path: &Path) {
             );
         }
     }
+    send_items(app, ui, &selection);
     entry(
         app,
         ui,
@@ -260,6 +294,8 @@ fn background_menu(app: &mut App, ui: &mut egui::Ui) {
 
 pub fn context_menu(app: &mut App, ctx: &egui::Context) {
     let Some(menu) = app.context_menu.take() else {
+        // Re-read next time, so newly installed targets show up.
+        app.send_targets = None;
         return;
     };
     let id = widgets::id("context");

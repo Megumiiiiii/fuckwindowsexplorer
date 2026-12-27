@@ -7,7 +7,7 @@ use eframe::egui::{self, Pos2, Rect, Sense, Stroke};
 use super::style::{glyph, pal};
 use super::widgets::{self, *};
 use crate::app::{App, Cmd};
-use crate::models::{dir_display_title, Location};
+use crate::models::{dir_display_title, Location, Tool};
 
 pub fn subfolders(dir: &Path, show_hidden: bool) -> Vec<PathBuf> {
     let Ok(mut list) = crate::explorer::read_directory(dir, show_hidden) else {
@@ -302,6 +302,19 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 {
                     app.set_toast(e.to_string(), true);
                 }
+            }
+            section_break(ui);
+            for tool in Tool::ALL {
+                let g = crate::ui::style::tool_glyph(tool);
+                let entry = Entry {
+                    label: tool.label(),
+                    location: Location::Tool(tool),
+                    depth: 0,
+                    glyph: Some(g),
+                    expandable: None,
+                    pinned: false,
+                };
+                row(app, ui, entry, hovered);
             }
             ui.add_space(8.0);
         });
