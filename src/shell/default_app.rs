@@ -100,14 +100,52 @@ pub fn enable(reg: &mut impl Registry, exe: &str) -> Result<(), String> {
 pub fn disable(reg: &mut impl Registry) -> Result<(), String> {
     for (key, name) in touched() {
         let slot = backup_name(&key, name);
-        let Some(saved) = reg.get(BACKUP, &slot) else {
-            continue;
-        };
-        match saved.strip_prefix('=') {
-            Some(previous) => reg.set(&key, name, previous)?,
-            None => reg.delete_value(&key, name),
+        if let Some(saved) = reg.get(BACKUP, &slot) {
+            match saved.strip_prefix('=') {
+                Some(previous) => reg.set(&key, name, previous)?,
+                None => reg.delete_value(&key, name),
+            }
+            reg.delete_value(BACKUP, &slot);
+        } else {
+            // Clean up orphaned overrides even if the backup slot is missing
+            // (e.g. after AV quarantine or a failed update).
+            let mut cleaned = false;
+            if name.is_empty() {
+                if reg
+                    .get(&key, "")
+                    .is_some_and(|v| v.to_lowercase().contains("fuckwindowsexplorer"))
+                {
+                    reg.delete_value(&key, "");
+                    reg.delete_value(&key, "DelegateExecute");
+                    cleaned = true;
+                }
+            } else if name == "DelegateExecute"
+                && reg.get(&key, "DelegateExecute").is_some_and(|v| v.is_empty())
+            {
+                let def = reg.get(&key, "");
+                let is_ours_or_broken = match def.as_deref() {
+                    None => true,
+                    Some(v) => {
+                        let lower = v.to_lowercase();
+                        lower.contains("fuckwindowsexplorer")
+                            || lower == r"%systemroot%\explorer.exe"
+                    }
+                };
+                if is_ours_or_broken {
+                    reg.delete_value(&key, "DelegateExecute");
+                    if def
+                        .as_deref()
+                        .is_some_and(|v| v.eq_ignore_ascii_case(r"%SystemRoot%\Explorer.exe"))
+                    {
+                        reg.delete_value(&key, "");
+                    }
+                    cleaned = true;
+                }
+            }
+            if !cleaned {
+                continue;
+            }
         }
-        reg.delete_value(BACKUP, &slot);
         // Tidy the keys we may have created, deepest first.
         let mut path = key.as_str();
         while path.matches('\\').count() >= 1 && path != "Classes" {
@@ -193,5 +231,30 @@ mod tests {
         let mut reg = Fake::default();
         enable(&mut reg, EXE).unwrap();
         assert!(reg.0.keys().all(|(k, _)| !k.contains("Drive")));
+    }
+
+    #[test]
+    fn disable_cleans_orphaned_keys_without_backup() {
+        let mut reg = Fake::default();
+        reg.set(
+            r"Classes\Folder\shell\open\command",
+            "",
+            r"%SystemRoot%\Explorer.exe",
+        )
+        .unwrap();
+        reg.set(r"Classes\Folder\shell\open\command", "DelegateExecute", "")
+            .unwrap();
+        reg.set(
+            &format!(r"{WIN_E}\shell\opennewwindow\command"),
+            "",
+            r#""C:\old\fuckwindowsexplorer.exe""#,
+        )
+        .unwrap();
+        disable(&mut reg).unwrap();
+        assert!(reg.get(r"Classes\Folder\shell\open\command", "").is_none());
+        assert!(reg
+            .get(r"Classes\Folder\shell\open\command", "DelegateExecute")
+            .is_none());
+        assert!(!is_enabled(&reg));
     }
 }
