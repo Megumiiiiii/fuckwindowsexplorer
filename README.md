@@ -8,21 +8,26 @@ A **100% pure-Rust** Windows Explorer replacement that merges **fuckwindowsexplo
 
 ## Highlights
 
-- **Ultra-Low RAM (Pure Rust + `egui` / `glow`)**: Replaces the ~300 MB+ Tauri/WebView2 runtime with a native GPU-accelerated Rust UI and a memory-compact interned search index cached via `bincode`.
-- **Full Multi-Tab Windows Explorer Replacement**:
-  - Tabs (`Ctrl+T` / `Ctrl+W`), Back/Forward/Up (`Alt+Left/Right/Up`), Breadcrumb & editable address bar (`Ctrl+L`)
-  - Fast sortable virtualized file table (Name, Size, Type, Modified), multi-select, inline folder filter
-  - Full file operations: Copy/Cut/Paste (`Ctrl+C/X/V`), Rename (`F2`), New Folder (`Ctrl+Shift+N`), Safe Recycle Bin (`Delete`), Guarded Permanent Delete (`Shift+Delete`), Open Terminal Here, Reveal in Windows Explorer
-  - Live text/code preview inspector pane & live process RAM readout in the status bar
-- **Sub-5ms Instant Global Search (`Ctrl+F`)**:
-  - Parallel multi-core (`rayon`) full-disk indexer with smart inline filters (`folder:`, `file:`, `ext:mp4`), category pills, and drive pills
-- **Built-in Purge Suite**:
-  - **Clean Up (Junk)**: App caches, browser caches, GPU shader caches, package manager caches, local AI/ML caches, stale dev project folders (`node_modules`, `target`, `.venv`, `.next`), old Downloads installers, and secondary-drive temp files
-  - **Duplicate Finder**: 3-stage parallel exact duplicate detector (file size → partial SHA-256 → full SHA-256) with `Select All Extra Copies (Keep Oldest)`
-  - **Large Files**: Fast parallel large-file finder with configurable minimum MB
-  - **Storage Map**: Proportional horizontal drill-down bars for any drive or folder
-  - **Recently Removed**: Safe Recycle Bin history with 1-click restore
-  - **Never-Touch Guardrails**: Critical OS and user root folders are hard-protected from deletion
+- **Windows 11 File Explorer layout**: tabs in the title bar with snap layouts, breadcrumb address bar, command bar, navigation pane, Home, Gallery, This PC, all eight view modes, grouping, details and preview panes, light and dark.
+- **The real Windows pieces**: system icons and thumbnails, Segoe UI and Segoe Fluent Icons, `IFileOperation` for copy/move/delete (native progress and conflict dialogs), the shared file clipboard, and "Show more options" opening the classic shell menu.
+- **Two separate switches** (Options):
+  - *Replace File Explorer*: Win+E, folders and drives open here.
+  - *Alt+Space search*: a floating Spotlight-style search that starts with Windows.
+- **Instant search** from a multi-core disk index, and the Purge disk tools under `…` > Disk tools.
+
+### Not the same as Explorer (yet)
+
+- Files cannot be dragged out into other programs.
+- Network locations, Recycle Bin and Control Panel open in Windows' own Explorer.
+- "Show in folder" from browsers and other apps still opens Windows' Explorer.
+
+### Install
+
+Use `fuckwindowsexplorer-setup.exe` from the latest release (per-user, no admin). Turn on Win+E and Alt+Space from the installed app; uninstalling restores both.
+
+### Undo the Win+E replacement
+
+Untick it in Options, or run `fuckwindowsexplorer.exe --unset-default`.
 
 ## Build from Source
 

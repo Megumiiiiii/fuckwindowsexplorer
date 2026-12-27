@@ -1,4 +1,6 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(target_os = "windows")]
+use std::path::PathBuf;
 
 /// Hard-coded critical Windows & user-root paths that will NEVER be touched or moved to Recycle Bin.
 pub fn is_protected_path(path: &Path, never_touch: &[String]) -> bool {
@@ -101,33 +103,6 @@ pub fn move_to_recycle_bin(path: &Path, never_touch: &[String]) -> Result<(), St
 
     trash::delete(path)
         .map_err(|e| format!("Could not move {} to Recycle Bin: {}", path.display(), e))
-}
-
-/// Guarded permanent deletion (still blocks protected OS/user roots and symlinks).
-pub fn permanent_delete_guarded(path: &Path, never_touch: &[String]) -> Result<(), String> {
-    if !path.exists() {
-        return Err(format!("Path does not exist: {}", path.display()));
-    }
-    if is_protected_path(path, never_touch) {
-        return Err(format!(
-            "Blocked by Safe-by-Default guardrail: {}",
-            path.display()
-        ));
-    }
-    let meta = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
-    if meta.file_type().is_symlink() {
-        return Err(format!(
-            "Skipped symbolic link for safety: {}",
-            path.display()
-        ));
-    }
-    if meta.is_dir() {
-        std::fs::remove_dir_all(path)
-            .map_err(|e| format!("Failed to delete folder {}: {}", path.display(), e))
-    } else {
-        std::fs::remove_file(path)
-            .map_err(|e| format!("Failed to delete file {}: {}", path.display(), e))
-    }
 }
 
 /// Attempt to restore a file/folder from the Windows Recycle Bin by original path.

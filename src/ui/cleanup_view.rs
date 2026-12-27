@@ -1,12 +1,11 @@
-use std::path::PathBuf;
 use eframe::egui::{self, RichText};
+use std::path::PathBuf;
 
-use crate::app::FuckExplorerApp;
-use crate::explorer;
+use crate::app::{App, Cmd};
 use crate::models::{SafetyTier, TrashMoveRequest};
-use crate::theme::{self, BG_PANEL, SUCCESS, TEXT_MUTED, WARNING};
+use crate::theme::{self, SUCCESS, TEXT_MUTED, WARNING};
 
-pub fn show_cleanup(app: &mut FuckExplorerApp, ui: &mut egui::Ui, ctx: &egui::Context) {
+pub fn show_cleanup(app: &mut App, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         ui.heading("Clean Up");
         ui.add_space(10.0);
@@ -14,7 +13,7 @@ pub fn show_cleanup(app: &mut FuckExplorerApp, ui: &mut egui::Ui, ctx: &egui::Co
             ui.spinner();
             ui.label(RichText::new("Scanning across CPU cores...").color(TEXT_MUTED));
         } else if ui.button("Scan Now").clicked() {
-            app.start_cleanup_scan(ctx);
+            app.start_cleanup_scan();
         }
     });
 
@@ -24,7 +23,10 @@ pub fn show_cleanup(app: &mut FuckExplorerApp, ui: &mut egui::Ui, ctx: &egui::Co
         for d in app.drives.clone() {
             let selected = app.cleanup_drive == d.mount_point;
             if ui
-                .selectable_label(selected, format!("{} ({} free)", d.name, theme::format_bytes(d.free_bytes)))
+                .selectable_label(
+                    selected,
+                    format!("{} ({} free)", d.name, theme::format_bytes(d.free_bytes)),
+                )
                 .clicked()
             {
                 app.cleanup_drive = d.mount_point;
@@ -55,16 +57,30 @@ pub fn show_cleanup(app: &mut FuckExplorerApp, ui: &mut egui::Ui, ctx: &egui::Co
     );
 
     let bar_height = 14.0;
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), bar_height), egui::Sense::hover());
-    ui.painter().rect_filled(rect, egui::CornerRadius::same(4), BG_PANEL);
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), bar_height),
+        egui::Sense::hover(),
+    );
+    ui.painter().rect_filled(
+        rect,
+        egui::CornerRadius::same(4),
+        ui.visuals().faint_bg_color,
+    );
     let mut x = rect.left();
     for slice in &ov.slices {
         if slice.bytes == 0 {
             continue;
         }
         let w = (slice.bytes as f32 / total) * rect.width();
-        let seg = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(w.max(2.0), bar_height));
-        ui.painter().rect_filled(seg, egui::CornerRadius::same(0), theme::parse_hex_color(&slice.color));
+        let seg = egui::Rect::from_min_size(
+            egui::pos2(x, rect.top()),
+            egui::vec2(w.max(2.0), bar_height),
+        );
+        ui.painter().rect_filled(
+            seg,
+            egui::CornerRadius::same(0),
+            theme::parse_hex_color(&slice.color),
+        );
         x += w;
     }
 
@@ -74,7 +90,15 @@ pub fn show_cleanup(app: &mut FuckExplorerApp, ui: &mut egui::Ui, ctx: &egui::Co
                 continue;
             }
             ui.colored_label(theme::parse_hex_color(&slice.color), "■");
-            ui.label(RichText::new(format!("{} {}", slice.label, theme::format_bytes(slice.bytes))).size(11.5).color(TEXT_MUTED));
+            ui.label(
+                RichText::new(format!(
+                    "{} {}",
+                    slice.label,
+                    theme::format_bytes(slice.bytes)
+                ))
+                .size(11.5)
+                .color(TEXT_MUTED),
+            );
         }
     });
 
@@ -118,10 +142,13 @@ pub fn show_cleanup(app: &mut FuckExplorerApp, ui: &mut egui::Ui, ctx: &egui::Co
             theme::format_bytes(selected_bytes)
         );
         if ui
-            .add_enabled(!selected_reqs.is_empty(), egui::Button::new(RichText::new(btn_lbl).color(WARNING)))
+            .add_enabled(
+                !selected_reqs.is_empty(),
+                egui::Button::new(RichText::new(btn_lbl).color(WARNING)),
+            )
             .clicked()
         {
-            app.start_move_to_trash(selected_reqs, ctx);
+            app.start_move_to_trash(selected_reqs);
         }
     });
 
@@ -151,9 +178,12 @@ pub fn show_cleanup(app: &mut FuckExplorerApp, ui: &mut egui::Ui, ctx: &egui::Co
                     ui.label(RichText::new(&cat.description).small().color(TEXT_MUTED));
                     if !cat.skipped_running.is_empty() {
                         ui.label(
-                            RichText::new(format!("Skipped (app running): {}", cat.skipped_running.join(", ")))
-                                .small()
-                                .color(WARNING),
+                            RichText::new(format!(
+                                "Skipped (app running): {}",
+                                cat.skipped_running.join(", ")
+                            ))
+                            .small()
+                            .color(WARNING),
                         );
                     }
                     ui.add_space(4.0);
@@ -168,12 +198,21 @@ pub fn show_cleanup(app: &mut FuckExplorerApp, ui: &mut egui::Ui, ctx: &egui::Co
                                 }
                             }
                             ui.label(RichText::new(&item.name).size(12.5));
-                            ui.label(RichText::new(theme::format_bytes(item.size_bytes)).color(tier_color).size(12.0));
+                            ui.label(
+                                RichText::new(theme::format_bytes(item.size_bytes))
+                                    .color(tier_color)
+                                    .size(12.0),
+                            );
                             if ui.small_button("Explorer").clicked() {
-                                let _ = explorer::reveal_in_windows_explorer(&PathBuf::from(&item.path));
+                                app.cmds
+                                    .push(Cmd::OpenFileLocation(PathBuf::from(&item.path)));
                             }
                         });
-                        ui.label(RichText::new(format!("    {}", item.path)).small().color(TEXT_MUTED));
+                        ui.label(
+                            RichText::new(format!("    {}", item.path))
+                                .small()
+                                .color(TEXT_MUTED),
+                        );
                     }
                 });
             ui.add_space(4.0);

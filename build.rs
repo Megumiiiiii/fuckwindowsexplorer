@@ -1,10 +1,15 @@
 fn main() {
     #[cfg(windows)]
     {
-        if std::path::Path::new("assets/icon.ico").exists() {
-            let mut res = winresource::WindowsResource::new();
-            res.set_icon("assets/icon.ico");
-            let _ = res.compile();
+        let mut res = winresource::WindowsResource::new();
+        res.set_icon("assets/icon.ico")
+            .set("ProductName", "fuckwindowsexplorer")
+            .set("FileDescription", "Fast file manager for Windows")
+            .set("CompanyName", "Megumiiiiii")
+            .set("LegalCopyright", "MIT License")
+            .set("OriginalFilename", "fuckwindowsexplorer.exe");
+        if let Err(e) = res.compile() {
+            panic!("could not embed the Windows resources: {e}");
         }
     }
 }

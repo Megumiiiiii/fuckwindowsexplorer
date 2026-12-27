@@ -1,7 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use crate::models::{ClipboardOp, DirEntryItem, FileClipboard, SortColumn, SortDir};
+use crate::models::{DirEntryItem, GroupBy, SortColumn, SortDir};
+use crate::shell::natural_cmp;
 
 #[cfg(target_os = "windows")]
 use std::os::windows::fs::MetadataExt;
@@ -12,14 +13,18 @@ use std::os::windows::process::CommandExt;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 pub fn read_directory(path: &Path, show_hidden: bool) -> Result<Vec<DirEntryItem>, String> {
-    let rd = std::fs::read_dir(path)
-        .map_err(|e| format!("Cannot open {}: {}", path.display(), e))?;
+    let rd =
+        std::fs::read_dir(path).map_err(|e| format!("Cannot open {}: {}", path.display(), e))?;
     let mut items = Vec::new();
 
     for entry in rd.filter_map(|e| e.ok()) {
         let name = entry.file_name().to_string_lossy().to_string();
         let item_path = entry.path();
-        let meta = entry.metadata().ok();
+        let mut meta = entry.metadata().ok();
+        // Links and junctions to folders must behave like folders.
+        if meta.as_ref().is_some_and(|m| m.file_type().is_symlink()) {
+            meta = std::fs::metadata(&item_path).ok().or(meta);
+        }
         let is_dir = meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
 
         #[cfg(target_os = "windows")]
@@ -71,59 +76,6 @@ pub fn read_directory(path: &Path, show_hidden: bool) -> Result<Vec<DirEntryItem
     Ok(items)
 }
 
-pub fn sort_entries(entries: &mut [DirEntryItem], col: SortColumn, dir: SortDir) {
-    entries.sort_by(|a, b| {
-        // Always group folders before files
-        let dir_ord = b.is_dir.cmp(&a.is_dir);
-        if dir_ord != std::cmp::Ordering::Equal {
-            return dir_ord;
-        }
-        let ord = match col {
-            SortColumn::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
-            SortColumn::Size => a.size_bytes.cmp(&b.size_bytes),
-            SortColumn::Kind => a.extension.cmp(&b.extension),
-            SortColumn::Modified => a.modified_secs.cmp(&b.modified_secs),
-        };
-        match dir {
-            SortDir::Asc => ord,
-            SortDir::Desc => ord.reverse(),
-        }
-    });
-}
-
-pub fn open_path(path: &Path) -> Result<(), String> {
-    #[cfg(target_os = "windows")]
-    {
-        let mut cmd = std::process::Command::new("cmd");
-        cmd.args(["/C", "start", "", &path.to_string_lossy()]);
-        cmd.creation_flags(CREATE_NO_WINDOW);
-        cmd.spawn()
-            .map_err(|e| format!("Failed to open {}: {}", path.display(), e))?;
-        Ok(())
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = path;
-        Ok(())
-    }
-}
-
-pub fn reveal_in_windows_explorer(path: &Path) -> Result<(), String> {
-    #[cfg(target_os = "windows")]
-    {
-        std::process::Command::new("explorer")
-            .arg(format!("/select,{}", path.to_string_lossy()))
-            .spawn()
-            .map_err(|e| format!("Failed to open Windows Explorer: {}", e))?;
-        Ok(())
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = path;
-        Ok(())
-    }
-}
-
 pub fn open_terminal_here(dir: &Path) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
@@ -136,7 +88,14 @@ pub fn open_terminal_here(dir: &Path) -> Result<(), String> {
             return Ok(());
         }
         std::process::Command::new("powershell")
-            .args(["-NoExit", "-Command", &format!("Set-Location -LiteralPath '{}'", dir_str.replace('\'', "''"))])
+            .args([
+                "-NoExit",
+                "-Command",
+                &format!(
+                    "Set-Location -LiteralPath '{}'",
+                    dir_str.replace('\'', "''")
+                ),
+            ])
             .spawn()
             .map_err(|e| format!("Failed to open terminal: {}", e))?;
         Ok(())
@@ -148,162 +107,12 @@ pub fn open_terminal_here(dir: &Path) -> Result<(), String> {
     }
 }
 
-pub fn create_folder(parent: &Path, name: &str) -> Result<PathBuf, String> {
-    let trimmed = name.trim();
-    if trimmed.is_empty() {
-        return Err("Folder name cannot be empty.".to_string());
-    }
-    let target = parent.join(trimmed);
-    std::fs::create_dir(&target)
-        .map_err(|e| format!("Could not create folder {}: {}", target.display(), e))?;
-    Ok(target)
-}
-
-pub fn create_file(parent: &Path, name: &str) -> Result<PathBuf, String> {
-    let trimmed = name.trim();
-    if trimmed.is_empty() {
-        return Err("File name cannot be empty.".to_string());
-    }
-    let target = parent.join(trimmed);
-    std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&target)
-        .map_err(|e| format!("Could not create file {}: {}", target.display(), e))?;
-    Ok(target)
-}
-
-pub fn rename_item(path: &Path, new_name: &str) -> Result<PathBuf, String> {
-    let trimmed = new_name.trim();
-    if trimmed.is_empty() {
-        return Err("Name cannot be empty.".to_string());
-    }
-    let parent = path
-        .parent()
-        .ok_or_else(|| "Cannot rename root path.".to_string())?;
-    let target = parent.join(trimmed);
-    std::fs::rename(path, &target)
-        .map_err(|e| format!("Could not rename to {}: {}", target.display(), e))?;
-    Ok(target)
-}
-
-fn unique_dest_path(dest_dir: &Path, file_name: &str) -> PathBuf {
-    let initial = dest_dir.join(file_name);
-    if !initial.exists() {
-        return initial;
-    }
-    let p = Path::new(file_name);
-    let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| file_name.to_string());
-    let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
-    for i in 1..1000 {
-        let candidate = if i == 1 {
-            dest_dir.join(format!("{} (Copy){}", stem, ext))
-        } else {
-            dest_dir.join(format!("{} (Copy {}){}", stem, i, ext))
-        };
-        if !candidate.exists() {
-            return candidate;
-        }
-    }
-    initial
-}
-
-fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
-    std::fs::create_dir_all(dst).map_err(|e| e.to_string())?;
-    let rd = std::fs::read_dir(src).map_err(|e| e.to_string())?;
-    for entry in rd.filter_map(|e| e.ok()) {
-        let s = entry.path();
-        let d = dst.join(entry.file_name());
-        let ft = entry.file_type().map_err(|e| e.to_string())?;
-        if ft.is_dir() {
-            copy_dir_recursive(&s, &d)?;
-        } else if ft.is_file() {
-            std::fs::copy(&s, &d).map_err(|e| e.to_string())?;
-        }
-    }
-    Ok(())
-}
-
-pub fn paste_items(clipboard: &FileClipboard, dest_dir: &Path) -> Result<usize, String> {
-    let mut count = 0usize;
-    for src in &clipboard.paths {
-        if !src.exists() {
-            continue;
-        }
-        let name = src
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_default();
-        if name.is_empty() {
-            continue;
-        }
-        let dst = match clipboard.op {
-            ClipboardOp::Copy => unique_dest_path(dest_dir, &name),
-            ClipboardOp::Cut => {
-                if src.parent() == Some(dest_dir) {
-                    continue;
-                }
-                dest_dir.join(&name)
-            }
-        };
-
-        match clipboard.op {
-            ClipboardOp::Copy => {
-                if src.is_dir() {
-                    copy_dir_recursive(src, &dst)?;
-                } else {
-                    std::fs::copy(src, &dst)
-                        .map_err(|e| format!("Failed to copy {}: {}", src.display(), e))?;
-                }
-            }
-            ClipboardOp::Cut => {
-                if std::fs::rename(src, &dst).is_err() {
-                    if src.is_dir() {
-                        copy_dir_recursive(src, &dst)?;
-                        std::fs::remove_dir_all(src).map_err(|e| e.to_string())?;
-                    } else {
-                        std::fs::copy(src, &dst).map_err(|e| e.to_string())?;
-                        std::fs::remove_file(src).map_err(|e| e.to_string())?;
-                    }
-                }
-            }
-        }
-        count += 1;
-    }
-    Ok(count)
-}
-
-pub fn quick_access_paths() -> Vec<(&'static str, PathBuf)> {
-    let mut list = Vec::new();
-    if let Some(p) = dirs::home_dir() {
-        list.push(("Home", p));
-    }
-    if let Some(p) = dirs::desktop_dir() {
-        list.push(("Desktop", p));
-    }
-    if let Some(p) = dirs::download_dir() {
-        list.push(("Downloads", p));
-    }
-    if let Some(p) = dirs::document_dir() {
-        list.push(("Documents", p));
-    }
-    if let Some(p) = dirs::picture_dir() {
-        list.push(("Pictures", p));
-    }
-    if let Some(p) = dirs::video_dir() {
-        list.push(("Videos", p));
-    }
-    if let Some(p) = dirs::audio_dir() {
-        list.push(("Music", p));
-    }
-    list
-}
-
 pub fn read_text_preview(path: &Path, max_bytes: usize) -> Option<String> {
     let ext = path.extension()?.to_string_lossy().to_lowercase();
     let is_text = matches!(
         ext.as_str(),
-        "txt" | "md"
+        "txt"
+            | "md"
             | "rs"
             | "toml"
             | "json"
@@ -426,7 +235,9 @@ pub fn extract_archive(archive_path: &Path, into_subfolder: bool) -> Result<Path
 }
 
 pub fn compress_to_zip(paths: &[PathBuf]) -> Result<PathBuf, String> {
-    let first = paths.first().ok_or_else(|| "No files selected.".to_string())?;
+    let first = paths
+        .first()
+        .ok_or_else(|| "No files selected.".to_string())?;
     let parent = first
         .parent()
         .ok_or_else(|| "Item has no parent directory.".to_string())?;
@@ -434,7 +245,7 @@ pub fn compress_to_zip(paths: &[PathBuf]) -> Result<PathBuf, String> {
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| "archive".to_string());
-    let zip_path = unique_dest_path(parent, &format!("{}.zip", stem));
+    let zip_path = parent.join(crate::shell::unused_name(parent, &stem, ".zip"));
 
     #[cfg(target_os = "windows")]
     {
@@ -493,80 +304,123 @@ pub fn set_desktop_wallpaper(image_path: &Path) -> Result<(), String> {
     }
 }
 
-pub fn show_properties_dialog(path: &Path) -> Result<(), String> {
-    #[cfg(target_os = "windows")]
-    {
-        use windows::core::PCWSTR;
-        use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_INVOKEIDLIST, SHELLEXECUTEINFOW};
-        use windows::Win32::UI::WindowsAndMessaging::SW_SHOW;
+/// The folders Windows pins to Quick access out of the box.
+pub fn default_quick_access() -> Vec<PathBuf> {
+    [
+        dirs::desktop_dir(),
+        dirs::download_dir(),
+        dirs::document_dir(),
+        dirs::picture_dir(),
+        dirs::audio_dir(),
+        dirs::video_dir(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
 
-        let verb: Vec<u16> = "properties\0".encode_utf16().collect();
-        let file: Vec<u16> = path
-            .to_string_lossy()
-            .encode_utf16()
-            .chain(std::iter::once(0))
-            .collect();
-
-        let mut info = SHELLEXECUTEINFOW {
-            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-            fMask: SEE_MASK_INVOKEIDLIST,
-            lpVerb: PCWSTR(verb.as_ptr()),
-            lpFile: PCWSTR(file.as_ptr()),
-            nShow: SW_SHOW.0,
-            ..Default::default()
-        };
-
-        unsafe {
-            ShellExecuteExW(&mut info)
-                .map_err(|e| format!("Failed to open Properties: {}", e))?;
+/// Explorer order: folders lead when ascending and trail when descending.
+pub fn sort_entries(entries: &mut [DirEntryItem], col: SortColumn, dir: SortDir) {
+    entries.sort_by(|a, b| {
+        let ord = b
+            .is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| match col {
+                SortColumn::Name => std::cmp::Ordering::Equal,
+                SortColumn::Size => a.size_bytes.cmp(&b.size_bytes),
+                SortColumn::Kind => a.extension.cmp(&b.extension),
+                SortColumn::Modified => a.modified_secs.cmp(&b.modified_secs),
+            })
+            .then_with(|| natural_cmp(&a.name, &b.name));
+        match dir {
+            SortDir::Asc => ord,
+            SortDir::Desc => ord.reverse(),
         }
-        Ok(())
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = path;
-        Ok(())
+    });
+}
+
+/// The heading an item falls under when grouped. `now` is a Unix time.
+pub fn group_label(e: &DirEntryItem, by: GroupBy, now: i64) -> String {
+    match by {
+        GroupBy::None => String::new(),
+        GroupBy::Name => {
+            let c = e.name.chars().next().unwrap_or(' ').to_ascii_uppercase();
+            match c {
+                '0'..='9' => "0 - 9".into(),
+                'A'..='H' => "A - H".into(),
+                'I'..='P' => "I - P".into(),
+                'Q'..='Z' => "Q - Z".into(),
+                _ => "Other".into(),
+            }
+        }
+        GroupBy::Modified => {
+            let days = (now - e.modified_secs) / 86_400;
+            match days {
+                i64::MIN..=0 => "Today",
+                1 => "Yesterday",
+                2..=6 => "Earlier this week",
+                7..=13 => "Last week",
+                14..=30 => "Earlier this month",
+                31..=364 => "Earlier this year",
+                _ => "A long time ago",
+            }
+            .into()
+        }
+        GroupBy::Kind => crate::shell::type_name(&e.extension, e.is_dir),
+        GroupBy::Size => {
+            const MB: u64 = 1024 * 1024;
+            if e.is_dir {
+                "Unspecified"
+            } else if e.size_bytes == 0 {
+                "Empty (0 KB)"
+            } else if e.size_bytes <= 16 * 1024 {
+                "Tiny (0 - 16 KB)"
+            } else if e.size_bytes <= MB {
+                "Small (16 KB - 1 MB)"
+            } else if e.size_bytes <= 128 * MB {
+                "Medium (1 - 128 MB)"
+            } else if e.size_bytes <= 1024 * MB {
+                "Large (128 MB - 1 GB)"
+            } else {
+                "Huge (>1 GB)"
+            }
+            .into()
+        }
     }
 }
 
-pub fn create_desktop_shortcut(target: &Path) -> Result<(), String> {
-    #[cfg(target_os = "windows")]
-    {
-        let desktop = dirs::desktop_dir().ok_or_else(|| "Desktop folder not found.".to_string())?;
-        let name = target
-            .file_stem()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_else(|| "Shortcut".to_string());
-        let lnk = desktop.join(format!("{} - Shortcut.lnk", name));
-        let ps = format!(
-            "$ws = New-Object -ComObject WScript.Shell; $s = $ws.CreateShortcut('{}'); $s.TargetPath = '{}'; $s.Save()",
-            lnk.to_string_lossy().replace('\'', "''"),
-            target.to_string_lossy().replace('\'', "''")
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(name: &str, is_dir: bool, size: u64) -> DirEntryItem {
+        DirEntryItem {
+            name: name.into(),
+            path: PathBuf::from(name),
+            is_dir,
+            is_hidden: false,
+            extension: String::new(),
+            size_bytes: size,
+            modified_secs: 0,
+        }
+    }
+
+    #[test]
+    fn folders_lead_ascending_and_trail_descending() {
+        let mut v = vec![
+            entry("b10", false, 1),
+            entry("z", true, 0),
+            entry("b2", false, 9),
+        ];
+        sort_entries(&mut v, SortColumn::Name, SortDir::Asc);
+        assert_eq!(
+            v.iter().map(|e| &e.name[..]).collect::<Vec<_>>(),
+            ["z", "b2", "b10"]
         );
-        let status = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-Command", &ps])
-            .creation_flags(CREATE_NO_WINDOW)
-            .status()
-            .map_err(|e| e.to_string())?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err("Failed to create Desktop shortcut.".to_string())
-        }
+        sort_entries(&mut v, SortColumn::Name, SortDir::Desc);
+        assert_eq!(
+            v.iter().map(|e| &e.name[..]).collect::<Vec<_>>(),
+            ["b10", "b2", "z"]
+        );
     }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = target;
-        Ok(())
-    }
-}
-
-pub fn send_to_folder(paths: &[PathBuf], dest_dir: &Path) -> Result<usize, String> {
-    paste_items(
-        &FileClipboard {
-            op: ClipboardOp::Copy,
-            paths: paths.to_vec(),
-        },
-        dest_dir,
-    )
 }

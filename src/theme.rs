@@ -1,66 +1,15 @@
-use chrono::{DateTime, Local, TimeZone, Utc};
-use eframe::egui::{self, Color32, CornerRadius, Stroke};
+use chrono::{DateTime, Local};
+use eframe::egui::Color32;
 
-// Windows 11 Fluent Dark Explorer palette
-pub const BG_BASE: Color32 = Color32::from_rgb(25, 25, 25);
-pub const BG_CHROME: Color32 = Color32::from_rgb(32, 32, 32);
-pub const BG_PANEL: Color32 = Color32::from_rgb(36, 36, 36);
-pub const BG_ELEVATED: Color32 = Color32::from_rgb(45, 45, 45);
-pub const BG_HOVER: Color32 = Color32::from_rgb(53, 53, 53);
-pub const BORDER: Color32 = Color32::from_rgb(51, 51, 51);
-pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(240, 240, 240);
-pub const TEXT_MUTED: Color32 = Color32::from_rgb(160, 160, 160);
-pub const ACCENT: Color32 = Color32::from_rgb(76, 194, 255);
-pub const ACCENT_SOFT: Color32 = Color32::from_rgb(42, 63, 89);
-pub const SUCCESS: Color32 = Color32::from_rgb(108, 203, 95);
-pub const WARNING: Color32 = Color32::from_rgb(252, 225, 0);
-pub const DANGER: Color32 = Color32::from_rgb(255, 107, 107);
-pub const PURPLE: Color32 = Color32::from_rgb(163, 113, 247);
-pub const CYAN: Color32 = Color32::from_rgb(57, 197, 207);
-pub const PINK: Color32 = Color32::from_rgb(219, 97, 162);
-pub const ORANGE: Color32 = Color32::from_rgb(240, 136, 62);
-
-pub fn apply_theme(ctx: &egui::Context) {
-    let mut visuals = egui::Visuals::dark();
-    visuals.panel_fill = BG_BASE;
-    visuals.window_fill = BG_PANEL;
-    visuals.extreme_bg_color = BG_BASE;
-    visuals.faint_bg_color = BG_CHROME;
-    visuals.override_text_color = Some(TEXT_PRIMARY);
-    visuals.window_stroke = Stroke::new(1.0_f32, BORDER);
-    visuals.window_corner_radius = CornerRadius::same(8);
-
-    visuals.widgets.noninteractive.bg_fill = BG_PANEL;
-    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, BORDER);
-    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
-    visuals.widgets.noninteractive.corner_radius = CornerRadius::same(6);
-
-    visuals.widgets.inactive.bg_fill = BG_ELEVATED;
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, BORDER);
-    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
-    visuals.widgets.inactive.corner_radius = CornerRadius::same(5);
-
-    visuals.widgets.hovered.bg_fill = BG_HOVER;
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(80, 80, 80));
-    visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
-    visuals.widgets.hovered.corner_radius = CornerRadius::same(5);
-
-    visuals.widgets.active.bg_fill = ACCENT_SOFT;
-    visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, ACCENT);
-    visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
-    visuals.widgets.active.corner_radius = CornerRadius::same(5);
-
-    visuals.selection.bg_fill = ACCENT_SOFT;
-    visuals.selection.stroke = Stroke::new(1.0_f32, ACCENT);
-
-    ctx.set_visuals(visuals);
-
-    let mut style = (*ctx.style()).clone();
-    style.spacing.item_spacing = egui::vec2(6.0, 4.0);
-    style.spacing.button_padding = egui::vec2(8.0, 4.0);
-    style.spacing.window_margin = egui::Margin::same(10);
-    ctx.set_style(style);
-}
+// Accent colours of the disk tool pages; the Explorer chrome uses `ui::style`.
+pub const TEXT_MUTED: Color32 = Color32::from_rgb(128, 128, 128);
+pub const ACCENT: Color32 = Color32::from_rgb(0, 120, 212);
+pub const SUCCESS: Color32 = Color32::from_rgb(16, 137, 62);
+pub const WARNING: Color32 = Color32::from_rgb(202, 118, 0);
+pub const PURPLE: Color32 = Color32::from_rgb(134, 90, 214);
+pub const CYAN: Color32 = Color32::from_rgb(0, 140, 158);
+pub const PINK: Color32 = Color32::from_rgb(196, 72, 140);
+pub const ORANGE: Color32 = Color32::from_rgb(214, 105, 36);
 
 pub fn format_bytes(bytes: u64) -> String {
     const KB: f64 = 1024.0;
@@ -78,19 +27,6 @@ pub fn format_bytes(bytes: u64) -> String {
         format!("{:.0} KB", b / KB)
     } else {
         format!("{} B", bytes)
-    }
-}
-
-pub fn format_timestamp(secs: i64) -> String {
-    if secs <= 0 {
-        return "-".to_string();
-    }
-    match Utc.timestamp_opt(secs, 0).single() {
-        Some(dt) => {
-            let local: DateTime<Local> = dt.into();
-            local.format("%Y-%m-%d %H:%M").to_string()
-        }
-        None => "-".to_string(),
     }
 }
 

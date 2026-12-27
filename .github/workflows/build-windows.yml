@@ -42,11 +42,25 @@ jobs:
           }
           "tag=$tag" >> $env:GITHUB_OUTPUT
 
+      - name: Build installer
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y
+          $line = Get-Content Cargo.toml | Where-Object { $_ -match '^version\s*=' } | Select-Object -First 1
+          $ver = ($line -split '"')[1]
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$ver" installer\setup.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-FileHash dist\*.exe, target\release\fuckwindowsexplorer.exe -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } |
+            Set-Content dist\SHA256SUMS.txt
+
       - name: Upload Windows Portable EXE
         uses: actions/upload-artifact@v4
         with:
           name: fuckwindowsexplorer-windows-x64
-          path: target/release/fuckwindowsexplorer.exe
+          path: |
+            target/release/fuckwindowsexplorer.exe
+            dist/*
           if-no-files-found: error
 
       - name: Publish GitHub Release
@@ -56,4 +70,7 @@ jobs:
           name: fuckwindowsexplorer ${{ steps.meta.outputs.tag }} (Windows x64)
           generate_release_notes: true
           make_latest: true
-          files: target/release/fuckwindowsexplorer.exe
+          files: |
+            dist/fuckwindowsexplorer-setup.exe
+            dist/SHA256SUMS.txt
+            target/release/fuckwindowsexplorer.exe

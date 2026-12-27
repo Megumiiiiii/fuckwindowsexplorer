@@ -10,11 +10,7 @@ pub enum LauncherEntryKind {
     App,
     Command(&'static str),
     Math(String),
-    File {
-        is_dir: bool,
-        parent_dir: String,
-        extension: String,
-    },
+    File { is_dir: bool, extension: String },
 }
 
 #[derive(Debug, Clone)]
@@ -35,7 +31,9 @@ pub struct InstalledApp {
 
 pub fn scan_installed_apps() -> Vec<InstalledApp> {
     let mut roots: Vec<PathBuf> = Vec::new();
-    roots.push(PathBuf::from(r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs"));
+    roots.push(PathBuf::from(
+        r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs",
+    ));
     if let Some(roaming) = dirs::config_dir() {
         roots.push(roaming.join(r"Microsoft\Windows\Start Menu\Programs"));
     }
@@ -210,14 +208,34 @@ pub fn eval_simple_math(expr: &str) -> Option<f64> {
 }
 
 const BUILTIN_COMMANDS: &[(&str, &str, &str)] = &[
-    ("Clean Up Junk", "Open Purge junk & cache cleaner", "cmd:cleanup"),
-    ("Duplicate Finder", "Scan exact duplicate files (SHA-256)", "cmd:duplicates"),
+    (
+        "Clean Up Junk",
+        "Open Purge junk & cache cleaner",
+        "cmd:cleanup",
+    ),
+    (
+        "Duplicate Finder",
+        "Scan exact duplicate files (SHA-256)",
+        "cmd:duplicates",
+    ),
     ("Large Files", "Find biggest files on disk", "cmd:large"),
     ("Storage Map", "Visualize folder & drive space", "cmd:map"),
-    ("Recently Removed", "Restore items from Recycle Bin history", "cmd:history"),
+    (
+        "Recently Removed",
+        "Restore items from Recycle Bin history",
+        "cmd:history",
+    ),
     ("This PC", "View all drives and devices", "cmd:thispc"),
-    ("Settings", "Configure exclusions and preferences", "cmd:settings"),
-    ("Rebuild Disk Index", "Re-scan all local drives for search", "cmd:reindex"),
+    (
+        "Settings",
+        "Configure exclusions and preferences",
+        "cmd:settings",
+    ),
+    (
+        "Rebuild Disk Index",
+        "Re-scan all local drives for search",
+        "cmd:reindex",
+    ),
     ("Windows Terminal", "Launch wt.exe", "cmd:terminal"),
     ("Task Manager", "Launch taskmgr.exe", "cmd:taskmgr"),
     ("Control Panel", "Launch control.exe", "cmd:control"),
@@ -314,7 +332,6 @@ pub fn search_launcher(
                 target: hit.path,
                 kind: LauncherEntryKind::File {
                     is_dir: hit.is_dir,
-                    parent_dir: hit.parent_dir,
                     extension: hit.extension,
                 },
                 score,
@@ -333,7 +350,11 @@ pub fn search_launcher(
         }
     }
 
-    out.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.title.len().cmp(&b.title.len())));
+    out.sort_by(|a, b| {
+        b.score
+            .cmp(&a.score)
+            .then_with(|| a.title.len().cmp(&b.title.len()))
+    });
     out.truncate(limit);
     out
 }

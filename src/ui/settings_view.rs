@@ -1,26 +1,69 @@
 use eframe::egui::{self, RichText};
 
-use crate::app::FuckExplorerApp;
+use crate::app::{App, Cmd};
 use crate::purge::history;
-use crate::theme::{self, SUCCESS, TEXT_MUTED};
+use crate::theme::TEXT_MUTED;
 
-pub fn show_settings(app: &mut FuckExplorerApp, ui: &mut egui::Ui, ctx: &egui::Context) {
+pub fn show_settings(app: &mut App, ui: &mut egui::Ui) {
     ui.heading("Settings");
     ui.separator();
 
     let mut changed = false;
 
     egui::ScrollArea::vertical().show(ui, |ui| {
+        ui.label(RichText::new("Default file manager").strong());
+        let mut default = app.is_default;
+        if ui
+            .checkbox(&mut default, "Replace Windows File Explorer (Win+E, folders, drives)")
+            .changed()
+        {
+            app.cmds.push(Cmd::SetDefaultExplorer(default));
+        }
+        ui.label(
+            RichText::new(
+                "Changes your user's registry only and points it at this program, so install it with Setup first. \
+                 Untick to restore; if the app will not start, run it with --unset-default. \
+                 \"Show in folder\" from browsers still opens Windows' Explorer.",
+            )
+            .small()
+            .color(TEXT_MUTED),
+        );
+        ui.add_space(8.0);
+
+        ui.label(RichText::new("Search from anywhere").strong());
+        let mut search = app.search_hotkey;
+        if ui
+            .checkbox(&mut search, "Alt+Space opens a floating search (starts with Windows)")
+            .changed()
+        {
+            app.cmds.push(Cmd::SetSearchHotkey(search));
+        }
+        ui.label(
+            RichText::new(
+                "A small background process keeps the file index in memory. \
+                 If another app already owns Alt+Space, Ctrl+Shift+Space is used.",
+            )
+            .small()
+            .color(TEXT_MUTED),
+        );
+        ui.add_space(8.0);
+
         ui.label(RichText::new("Explorer").strong());
-        if ui.checkbox(&mut app.settings.show_hidden, "Show hidden files & folders (Ctrl+H)").changed() {
-            changed = true;
-            app.refresh_active_tab();
+        let mut hidden = app.show_hidden();
+        if ui
+            .checkbox(&mut hidden, "Show hidden files & folders (Ctrl+H)")
+            .changed()
+        {
+            app.cmds.push(Cmd::ToggleHidden);
         }
         ui.add_space(8.0);
 
         ui.label(RichText::new("Purge Cleaner").strong());
         changed |= ui
-            .checkbox(&mut app.settings.skip_running_apps, "Skip caches belonging to running apps")
+            .checkbox(
+                &mut app.settings.skip_running_apps,
+                "Skip caches belonging to running apps",
+            )
             .changed();
         ui.horizontal(|ui| {
             ui.label("Large file minimum (MB):");
@@ -43,17 +86,29 @@ pub fn show_settings(app: &mut FuckExplorerApp, ui: &mut egui::Ui, ctx: &egui::C
 
         ui.add_space(10.0);
         ui.label(RichText::new("Never-Touch Exclusions").strong());
-        ui.label(RichText::new("Paths listed here are permanently blocked from Trash and Purge scans.").small().color(TEXT_MUTED));
+        ui.label(
+            RichText::new("Paths listed here are permanently blocked from Trash and Purge scans.")
+                .small()
+                .color(TEXT_MUTED),
+        );
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut app.never_touch_input).hint_text("C:\\Important").desired_width(280.0));
+            ui.add(
+                egui::TextEdit::singleline(&mut app.never_touch_input)
+                    .hint_text("C:\\Important")
+                    .desired_width(280.0),
+            );
             if ui.button("Add").clicked() && !app.never_touch_input.trim().is_empty() {
-                app.settings.never_touch.push(app.never_touch_input.trim().to_string());
+                app.settings
+                    .never_touch
+                    .push(app.never_touch_input.trim().to_string());
                 app.never_touch_input.clear();
                 changed = true;
             }
             if ui.button("Browse...").clicked() {
                 if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                    app.settings.never_touch.push(dir.to_string_lossy().to_string());
+                    app.settings
+                        .never_touch
+                        .push(dir.to_string_lossy().to_string());
                     changed = true;
                 }
             }
@@ -83,16 +138,8 @@ pub fn show_settings(app: &mut FuckExplorerApp, ui: &mut egui::Ui, ctx: &egui::C
                 ui.label("Indexing drives in background...");
             });
         } else if ui.button("Rebuild Full Disk Index").clicked() {
-            app.start_reindex(ctx);
+            app.start_reindex();
         }
-
-        ui.add_space(12.0);
-        ui.label(RichText::new("Performance").strong());
-        ui.label(
-            RichText::new(format!("Current Process RAM: {}", theme::format_bytes(app.process_ram_bytes)))
-                .color(SUCCESS),
-        );
-        ui.label(RichText::new("Pure Rust + egui (glow) — zero WebView2 / Chromium overhead.").small().color(TEXT_MUTED));
     });
 
     if changed {

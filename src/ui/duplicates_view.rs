@@ -1,20 +1,22 @@
-use std::path::PathBuf;
 use eframe::egui::{self, RichText};
+use std::path::PathBuf;
 
-use crate::app::FuckExplorerApp;
-use crate::explorer;
+use crate::app::{App, Cmd};
 use crate::models::TrashMoveRequest;
-use crate::theme::{self, BG_PANEL, SUCCESS, TEXT_MUTED, WARNING};
+use crate::theme::{self, SUCCESS, TEXT_MUTED, WARNING};
 
-pub fn show_duplicates(app: &mut FuckExplorerApp, ui: &mut egui::Ui, ctx: &egui::Context) {
+pub fn show_duplicates(app: &mut App, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         ui.heading("Duplicate Finder");
         ui.add_space(10.0);
         if app.scanning_dups {
             ui.spinner();
-            ui.label(RichText::new("Hashing candidates (Size -> Partial -> Full SHA-256)...").color(TEXT_MUTED));
+            ui.label(
+                RichText::new("Hashing candidates (Size -> Partial -> Full SHA-256)...")
+                    .color(TEXT_MUTED),
+            );
         } else if ui.button("Scan Duplicates").clicked() {
-            app.start_duplicates_scan(ctx);
+            app.start_duplicates_scan();
         }
     });
 
@@ -26,14 +28,21 @@ pub fn show_duplicates(app: &mut FuckExplorerApp, ui: &mut egui::Ui, ctx: &egui:
                 app.dup_root = dir.to_string_lossy().to_string();
             }
         }
-        ui.label(RichText::new(format!("Min: {} MB", app.settings.duplicate_min_mb)).color(TEXT_MUTED));
+        ui.label(
+            RichText::new(format!("Min: {} MB", app.settings.duplicate_min_mb)).color(TEXT_MUTED),
+        );
     });
 
     ui.separator();
 
     let groups = app.dup_results.clone();
     if groups.is_empty() {
-        ui.label(RichText::new("No duplicates loaded. Choose a folder or drive and click 'Scan Duplicates'.").color(TEXT_MUTED));
+        ui.label(
+            RichText::new(
+                "No duplicates loaded. Choose a folder or drive and click 'Scan Duplicates'.",
+            )
+            .color(TEXT_MUTED),
+        );
         return;
     }
 
@@ -82,7 +91,7 @@ pub fn show_duplicates(app: &mut FuckExplorerApp, ui: &mut egui::Ui, ctx: &egui:
             )
             .clicked()
         {
-            app.start_move_to_trash(reqs, ctx);
+            app.start_move_to_trash(reqs);
         }
     });
 
@@ -91,8 +100,8 @@ pub fn show_duplicates(app: &mut FuckExplorerApp, ui: &mut egui::Ui, ctx: &egui:
     egui::ScrollArea::vertical().show(ui, |ui| {
         for g in &groups {
             egui::Frame::new()
-                .fill(BG_PANEL)
-                .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+                .fill(ui.visuals().faint_bg_color)
+                .stroke(egui::Stroke::new(1.0_f32, ui.visuals().window_stroke.color))
                 .corner_radius(egui::CornerRadius::same(6))
                 .inner_margin(egui::Margin::same(8))
                 .show(ui, |ui| {
@@ -106,7 +115,12 @@ pub fn show_duplicates(app: &mut FuckExplorerApp, ui: &mut egui::Ui, ctx: &egui:
                             ))
                             .strong(),
                         );
-                        ui.label(RichText::new(format!("SHA256: {}", &g.hash[..g.hash.len().min(12)])).monospace().small().color(TEXT_MUTED));
+                        ui.label(
+                            RichText::new(format!("SHA256: {}", &g.hash[..g.hash.len().min(12)]))
+                                .monospace()
+                                .small()
+                                .color(TEXT_MUTED),
+                        );
                     });
                     for c in &g.copies {
                         ui.horizontal(|ui| {
@@ -119,12 +133,15 @@ pub fn show_duplicates(app: &mut FuckExplorerApp, ui: &mut egui::Ui, ctx: &egui:
                                 }
                             }
                             if c.is_oldest {
-                                ui.colored_label(SUCCESS, RichText::new("[OLDEST - KEEP]").small().strong());
+                                ui.colored_label(
+                                    SUCCESS,
+                                    RichText::new("[OLDEST - KEEP]").small().strong(),
+                                );
                             }
                             ui.label(RichText::new(&c.name).size(12.5));
                             ui.label(RichText::new(&c.parent_dir).small().color(TEXT_MUTED));
                             if ui.small_button("Explorer").clicked() {
-                                let _ = explorer::reveal_in_windows_explorer(&PathBuf::from(&c.path));
+                                app.cmds.push(Cmd::OpenFileLocation(PathBuf::from(&c.path)));
                             }
                         });
                     }

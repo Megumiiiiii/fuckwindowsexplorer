@@ -31,63 +31,201 @@ pub enum SortDir {
     Desc,
 }
 
+/// Explorer's eight layouts, in the order of its View menu (Ctrl+Shift+1..8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ViewMode {
-    Details,
-    MediumIcons,
+    ExtraLargeIcons,
     LargeIcons,
+    MediumIcons,
+    SmallIcons,
+    List,
+    Details,
+    Tiles,
+    Content,
 }
 
-#[derive(Debug, Clone)]
-pub struct ExplorerTab {
-    pub title: String,
-    pub current_dir: PathBuf,
-    pub is_this_pc: bool,
-    pub history_back: Vec<PathBuf>,
-    pub history_forward: Vec<PathBuf>,
-    pub entries: Vec<DirEntryItem>,
-    pub selected: HashSet<PathBuf>,
-    pub sort_col: SortColumn,
-    pub sort_dir: SortDir,
-    pub view_mode: ViewMode,
-    pub filter_text: String,
-    pub error: Option<String>,
+impl ViewMode {
+    pub const ALL: [ViewMode; 8] = [
+        ViewMode::ExtraLargeIcons,
+        ViewMode::LargeIcons,
+        ViewMode::MediumIcons,
+        ViewMode::SmallIcons,
+        ViewMode::List,
+        ViewMode::Details,
+        ViewMode::Tiles,
+        ViewMode::Content,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::ExtraLargeIcons => "Extra large icons",
+            Self::LargeIcons => "Large icons",
+            Self::MediumIcons => "Medium icons",
+            Self::SmallIcons => "Small icons",
+            Self::List => "List",
+            Self::Details => "Details",
+            Self::Tiles => "Tiles",
+            Self::Content => "Content",
+        }
+    }
 }
 
-impl ExplorerTab {
-    pub fn new(dir: PathBuf) -> Self {
-        let title = dir_display_title(&dir);
-        Self {
-            title,
-            current_dir: dir,
-            is_this_pc: false,
-            history_back: Vec::new(),
-            history_forward: Vec::new(),
-            entries: Vec::new(),
-            selected: HashSet::new(),
-            sort_col: SortColumn::Name,
-            sort_dir: SortDir::Asc,
-            view_mode: ViewMode::Details,
-            filter_text: String::new(),
-            error: None,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GroupBy {
+    None,
+    Name,
+    Modified,
+    Kind,
+    Size,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tool {
+    CleanUp,
+    Duplicates,
+    LargeFiles,
+    StorageMap,
+    History,
+    Settings,
+}
+
+impl Tool {
+    pub const ALL: [Tool; 6] = [
+        Tool::CleanUp,
+        Tool::Duplicates,
+        Tool::LargeFiles,
+        Tool::StorageMap,
+        Tool::History,
+        Tool::Settings,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::CleanUp => "Clean up",
+            Self::Duplicates => "Duplicate finder",
+            Self::LargeFiles => "Large files",
+            Self::StorageMap => "Storage map",
+            Self::History => "Recently removed",
+            Self::Settings => "Options",
+        }
+    }
+}
+
+/// What a tab is showing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Location {
+    Home,
+    Gallery,
+    ThisPc,
+    Folder(PathBuf),
+    Tool(Tool),
+}
+
+impl Location {
+    pub fn path(&self) -> Option<&std::path::Path> {
+        match self {
+            Self::Folder(p) => Some(p),
+            _ => None,
         }
     }
 
-    pub fn new_this_pc() -> Self {
+    pub fn title(&self) -> String {
+        match self {
+            Self::Home => "Home".into(),
+            Self::Gallery => "Gallery".into(),
+            Self::ThisPc => "This PC".into(),
+            Self::Folder(p) => dir_display_title(p),
+            Self::Tool(t) => t.label().into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Renaming {
+    pub path: PathBuf,
+    pub text: String,
+    pub focus: bool,
+}
+
+#[derive(Debug)]
+pub struct ExplorerTab {
+    pub id: u64,
+    pub location: Location,
+    pub history_back: Vec<Location>,
+    pub history_forward: Vec<Location>,
+    pub entries: Vec<DirEntryItem>,
+    pub selected: HashSet<PathBuf>,
+    /// Keyboard cursor and the other end of a Shift selection.
+    pub focus: Option<PathBuf>,
+    pub anchor: Option<PathBuf>,
+    pub sort_col: SortColumn,
+    pub sort_dir: SortDir,
+    pub group_by: GroupBy,
+    pub view_mode: ViewMode,
+    pub search_text: String,
+    pub search_hits: Vec<DirEntryItem>,
+    pub collapsed: HashSet<String>,
+    /// Sequence number of the directory read we are waiting for.
+    pub loading: Option<u64>,
+    pub error: Option<String>,
+    pub renaming: Option<Renaming>,
+    pub scroll_to: Option<PathBuf>,
+    /// Select (and optionally rename) these once the listing arrives.
+    pub pending_select: Vec<PathBuf>,
+    pub pending_rename: bool,
+}
+
+impl ExplorerTab {
+    pub fn new(id: u64, location: Location) -> Self {
         Self {
-            title: "This PC".to_string(),
-            current_dir: PathBuf::new(),
-            is_this_pc: true,
+            id,
+            location,
             history_back: Vec::new(),
             history_forward: Vec::new(),
             entries: Vec::new(),
             selected: HashSet::new(),
+            focus: None,
+            anchor: None,
             sort_col: SortColumn::Name,
             sort_dir: SortDir::Asc,
+            group_by: GroupBy::None,
             view_mode: ViewMode::Details,
-            filter_text: String::new(),
+            search_text: String::new(),
+            search_hits: Vec::new(),
+            collapsed: HashSet::new(),
+            loading: None,
             error: None,
+            renaming: None,
+            scroll_to: None,
+            pending_select: Vec::new(),
+            pending_rename: false,
         }
+    }
+
+    pub fn searching(&self) -> bool {
+        !self.search_text.trim().is_empty()
+    }
+
+    /// The items on screen: the folder listing, or search results.
+    pub fn items(&self) -> &[DirEntryItem] {
+        if self.searching() {
+            &self.search_hits
+        } else {
+            &self.entries
+        }
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.selected.clear();
+        self.focus = None;
+        self.anchor = None;
+    }
+
+    pub fn select_only(&mut self, path: PathBuf) {
+        self.selected.clear();
+        self.selected.insert(path.clone());
+        self.focus = Some(path.clone());
+        self.anchor = Some(path);
     }
 }
 
@@ -106,18 +244,6 @@ pub fn dir_display_title(path: &std::path::Path) -> String {
     } else {
         name
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ClipboardOp {
-    Copy,
-    Cut,
-}
-
-#[derive(Debug, Clone)]
-pub struct FileClipboard {
-    pub op: ClipboardOp,
-    pub paths: Vec<PathBuf>,
 }
 
 // ---------------------------------------------------------------------------
@@ -176,6 +302,8 @@ pub struct SearchHit {
     pub modified_secs: i64,
 }
 
+/// Timing and totals are not shown in the Explorer chrome.
+#[allow(dead_code)]
 #[derive(Debug, Clone, Default)]
 pub struct SearchResponse {
     pub hits: Vec<SearchHit>,
@@ -354,6 +482,15 @@ pub struct AppSettings {
     pub hotkey: String,
     #[serde(default)]
     pub pinned_folders: Vec<String>,
+    /// Pinned folders in the navigation pane; `None` means the Windows set.
+    pub quick_access: Option<Vec<String>>,
+    pub show_extensions: Option<bool>,
+    pub hidden_items: Option<bool>,
+    pub compact_view: Option<bool>,
+    pub item_checkboxes: Option<bool>,
+    pub nav_pane: bool,
+    pub details_pane: bool,
+    pub preview_pane: bool,
 }
 
 impl Default for AppSettings {
@@ -367,6 +504,14 @@ impl Default for AppSettings {
             show_hidden: false,
             hotkey: "Alt+Space".to_string(),
             pinned_folders: vec![],
+            quick_access: None,
+            show_extensions: None,
+            hidden_items: None,
+            compact_view: None,
+            item_checkboxes: None,
+            nav_pane: true,
+            details_pane: false,
+            preview_pane: false,
         }
     }
 }

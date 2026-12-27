@@ -1,13 +1,12 @@
-use std::path::PathBuf;
 use eframe::egui::{self, RichText};
 use egui_extras::{Column, TableBuilder};
+use std::path::PathBuf;
 
-use crate::app::FuckExplorerApp;
-use crate::explorer;
+use crate::app::{App, Cmd};
 use crate::models::TrashMoveRequest;
 use crate::theme::{self, TEXT_MUTED, WARNING};
 
-pub fn show_large_files(app: &mut FuckExplorerApp, ui: &mut egui::Ui, ctx: &egui::Context) {
+pub fn show_large_files(app: &mut App, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         ui.heading("Large Files");
         ui.add_space(10.0);
@@ -15,7 +14,7 @@ pub fn show_large_files(app: &mut FuckExplorerApp, ui: &mut egui::Ui, ctx: &egui
             ui.spinner();
             ui.label(RichText::new("Scanning...").color(TEXT_MUTED));
         } else if ui.button("Scan Large Files").clicked() {
-            app.start_large_files_scan(ctx);
+            app.start_large_files_scan();
         }
     });
 
@@ -67,7 +66,7 @@ pub fn show_large_files(app: &mut FuckExplorerApp, ui: &mut egui::Ui, ctx: &egui
             )
             .clicked()
         {
-            app.start_move_to_trash(reqs, ctx);
+            app.start_move_to_trash(reqs);
         }
     });
 
@@ -85,10 +84,18 @@ pub fn show_large_files(app: &mut FuckExplorerApp, ui: &mut egui::Ui, ctx: &egui
         .column(Column::initial(70.0))
         .header(22.0, |mut h| {
             h.col(|_| {});
-            h.col(|ui| { ui.label(RichText::new("Name").strong()); });
-            h.col(|ui| { ui.label(RichText::new("Size").strong()); });
-            h.col(|ui| { ui.label(RichText::new("Folder").strong()); });
-            h.col(|ui| { ui.label(RichText::new("Modified").strong()); });
+            h.col(|ui| {
+                ui.label(RichText::new("Name").strong());
+            });
+            h.col(|ui| {
+                ui.label(RichText::new("Size").strong());
+            });
+            h.col(|ui| {
+                ui.label(RichText::new("Folder").strong());
+            });
+            h.col(|ui| {
+                ui.label(RichText::new("Modified").strong());
+            });
             h.col(|_| {});
         })
         .body(|body| {
@@ -108,17 +115,26 @@ pub fn show_large_files(app: &mut FuckExplorerApp, ui: &mut egui::Ui, ctx: &egui
                     ui.label(RichText::new(&item.name).size(12.0));
                 });
                 row.col(|ui| {
-                    ui.label(RichText::new(theme::format_bytes(item.size_bytes)).color(WARNING).size(12.0));
+                    ui.label(
+                        RichText::new(theme::format_bytes(item.size_bytes))
+                            .color(WARNING)
+                            .size(12.0),
+                    );
                 });
                 row.col(|ui| {
                     ui.label(RichText::new(&item.parent_dir).color(TEXT_MUTED).size(11.5));
                 });
                 row.col(|ui| {
-                    ui.label(RichText::new(theme::format_iso_short(&item.modified_at)).color(TEXT_MUTED).size(11.5));
+                    ui.label(
+                        RichText::new(theme::format_iso_short(&item.modified_at))
+                            .color(TEXT_MUTED)
+                            .size(11.5),
+                    );
                 });
                 row.col(|ui| {
                     if ui.small_button("Explorer").clicked() {
-                        let _ = explorer::reveal_in_windows_explorer(&PathBuf::from(&item.path));
+                        app.cmds
+                            .push(Cmd::OpenFileLocation(PathBuf::from(&item.path)));
                     }
                 });
             });

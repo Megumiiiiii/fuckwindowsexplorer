@@ -1,12 +1,11 @@
-use std::path::PathBuf;
 use eframe::egui::{self, RichText};
+use std::path::PathBuf;
 
-use crate::app::FuckExplorerApp;
-use crate::explorer;
+use crate::app::{App, Cmd};
 use crate::models::TrashMoveRequest;
-use crate::theme::{self, ACCENT, BG_PANEL, CYAN, ORANGE, PINK, PURPLE, SUCCESS, TEXT_MUTED, WARNING};
+use crate::theme::{self, ACCENT, CYAN, ORANGE, PINK, PURPLE, SUCCESS, TEXT_MUTED, WARNING};
 
-pub fn show_storage_map(app: &mut FuckExplorerApp, ui: &mut egui::Ui, ctx: &egui::Context) {
+pub fn show_storage_map(app: &mut App, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         ui.heading("Storage Map");
         ui.add_space(10.0);
@@ -14,7 +13,7 @@ pub fn show_storage_map(app: &mut FuckExplorerApp, ui: &mut egui::Ui, ctx: &egui
             ui.spinner();
             ui.label(RichText::new("Measuring directory sizes in parallel...").color(TEXT_MUTED));
         } else if ui.button("Scan").clicked() {
-            app.start_storage_map_scan(ctx);
+            app.start_storage_map_scan();
         }
     });
 
@@ -22,14 +21,14 @@ pub fn show_storage_map(app: &mut FuckExplorerApp, ui: &mut egui::Ui, ctx: &egui
         if ui.button("^ Up").clicked() {
             if let Some(parent) = PathBuf::from(&app.map_root).parent() {
                 app.map_root = parent.to_string_lossy().to_string();
-                app.start_storage_map_scan(ctx);
+                app.start_storage_map_scan();
             }
         }
         ui.add(egui::TextEdit::singleline(&mut app.map_root).desired_width(340.0));
         if ui.button("Browse").clicked() {
             if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                 app.map_root = dir.to_string_lossy().to_string();
-                app.start_storage_map_scan(ctx);
+                app.start_storage_map_scan();
             }
         }
     });
@@ -37,7 +36,10 @@ pub fn show_storage_map(app: &mut FuckExplorerApp, ui: &mut egui::Ui, ctx: &egui
     ui.separator();
 
     let Some(node) = app.map_result.clone() else {
-        ui.label(RichText::new("Choose a folder or drive and click 'Scan' to visualize space usage.").color(TEXT_MUTED));
+        ui.label(
+            RichText::new("Choose a folder or drive and click 'Scan' to visualize space usage.")
+                .color(TEXT_MUTED),
+        );
         return;
     };
 
@@ -72,11 +74,23 @@ pub fn show_storage_map(app: &mut FuckExplorerApp, ui: &mut egui::Ui, ctx: &egui
                 } else {
                     ui.label(RichText::new(&child.name).size(12.5));
                 }
-                ui.label(RichText::new(format!("{} ({:.1}%)", theme::format_bytes(child.size_bytes), pct)).color(TEXT_MUTED).size(11.5));
+                ui.label(
+                    RichText::new(format!(
+                        "{} ({:.1}%)",
+                        theme::format_bytes(child.size_bytes),
+                        pct
+                    ))
+                    .color(TEXT_MUTED)
+                    .size(11.5),
+                );
                 if ui.small_button("Explorer").clicked() {
-                    let _ = explorer::reveal_in_windows_explorer(&PathBuf::from(&child.path));
+                    app.cmds
+                        .push(Cmd::OpenFileLocation(PathBuf::from(&child.path)));
                 }
-                if ui.small_button(RichText::new("Trash").color(WARNING)).clicked() {
+                if ui
+                    .small_button(RichText::new("Trash").color(WARNING))
+                    .clicked()
+                {
                     trash_req = Some(TrashMoveRequest {
                         path: child.path.clone(),
                         name: child.name.clone(),
@@ -88,19 +102,24 @@ pub fn show_storage_map(app: &mut FuckExplorerApp, ui: &mut egui::Ui, ctx: &egui
 
             let bar_w = (ui.available_width() - 8.0).max(80.0);
             let (rect, _) = ui.allocate_exact_size(egui::vec2(bar_w, 8.0), egui::Sense::hover());
-            ui.painter().rect_filled(rect, egui::CornerRadius::same(3), BG_PANEL);
+            ui.painter().rect_filled(
+                rect,
+                egui::CornerRadius::same(3),
+                ui.visuals().faint_bg_color,
+            );
             let fill_w = (rect.width() * (pct / 100.0)).max(2.0);
             let fill_rect = egui::Rect::from_min_size(rect.min, egui::vec2(fill_w, 8.0));
-            ui.painter().rect_filled(fill_rect, egui::CornerRadius::same(3), color);
+            ui.painter()
+                .rect_filled(fill_rect, egui::CornerRadius::same(3), color);
             ui.add_space(4.0);
         }
     });
 
     if let Some(p) = drill_into {
         app.map_root = p;
-        app.start_storage_map_scan(ctx);
+        app.start_storage_map_scan();
     }
     if let Some(req) = trash_req {
-        app.start_move_to_trash(vec![req], ctx);
+        app.start_move_to_trash(vec![req]);
     }
 }

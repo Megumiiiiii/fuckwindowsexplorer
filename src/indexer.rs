@@ -14,6 +14,10 @@ fn cache_file() -> PathBuf {
     dir.join("index-v2.bin")
 }
 
+pub fn cache_age() -> Option<std::time::Duration> {
+    std::fs::metadata(cache_file()).ok()?.modified().ok()?.elapsed().ok()
+}
+
 pub fn load_cached_index() -> CompactIndex {
     let path = cache_file();
     if !path.exists() {
@@ -384,7 +388,8 @@ pub fn search_index(
 
             let parent = index.parent_dir(e);
             if tokens.is_empty() {
-                let score = if e.is_dir { 50 } else { 10 } - ((parent.len() + e.name.len()) as i32 / 8);
+                let score =
+                    if e.is_dir { 50 } else { 10 } - ((parent.len() + e.name.len()) as i32 / 8);
                 return Some((score, e));
             }
 
@@ -488,8 +493,14 @@ mod tests {
     #[test]
     fn compact_index_reconstructs_paths() {
         let idx = sample_index();
-        assert_eq!(idx.full_path(&idx.entries[0]), "C:\\Users\\Demo\\Documents\\Report.pdf");
-        assert_eq!(idx.full_path(&idx.entries[1]), "D:\\Videos\\Anime\\Opening.mp4");
+        assert_eq!(
+            idx.full_path(&idx.entries[0]),
+            "C:\\Users\\Demo\\Documents\\Report.pdf"
+        );
+        assert_eq!(
+            idx.full_path(&idx.entries[1]),
+            "D:\\Videos\\Anime\\Opening.mp4"
+        );
     }
 
     #[test]
