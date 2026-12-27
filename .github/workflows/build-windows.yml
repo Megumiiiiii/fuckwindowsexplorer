@@ -17,28 +17,17 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
 
       - name: Rust cache
         uses: swatinem/rust-cache@v2
-        with:
-          workspaces: "./src-tauri -> target"
 
-      - name: Install frontend dependencies
-        run: npm install
+      - name: Run unit tests
+        run: cargo test --locked
 
-      - name: Typecheck & build frontend
-        run: npm run build
-
-      - name: Build Tauri Windows app (.exe & NSIS installer)
-        run: npx tauri build --bundles nsis
+      - name: Build pure-Rust Windows executable
+        run: cargo build --release --locked
 
       - name: Resolve release tag
         id: meta
@@ -47,18 +36,17 @@ jobs:
           if ("${{ github.ref }}".StartsWith("refs/tags/")) {
             $tag = "${{ github.ref_name }}"
           } else {
-            $pkg = Get-Content package.json -Raw | ConvertFrom-Json
-            $tag = "v$($pkg.version)"
+            $line = Get-Content Cargo.toml | Where-Object { $_ -match '^version\s*=' } | Select-Object -First 1
+            $ver = ($line -split '"')[1]
+            $tag = "v$ver"
           }
           "tag=$tag" >> $env:GITHUB_OUTPUT
 
-      - name: Upload Windows Installer & Portable EXE
+      - name: Upload Windows Portable EXE
         uses: actions/upload-artifact@v4
         with:
           name: fuckwindowsexplorer-windows-x64
-          path: |
-            src-tauri/target/release/bundle/nsis/*-setup.exe
-            src-tauri/target/release/fuckwindowsexplorer.exe
+          path: target/release/fuckwindowsexplorer.exe
           if-no-files-found: error
 
       - name: Publish GitHub Release
@@ -68,6 +56,4 @@ jobs:
           name: fuckwindowsexplorer ${{ steps.meta.outputs.tag }} (Windows x64)
           generate_release_notes: true
           make_latest: true
-          files: |
-            src-tauri/target/release/bundle/nsis/*-setup.exe
-            src-tauri/target/release/fuckwindowsexplorer.exe
+          files: target/release/fuckwindowsexplorer.exe
