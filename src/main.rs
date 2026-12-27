@@ -69,7 +69,28 @@ fn main() -> eframe::Result<()> {
         }
         _ => {}
     }
+    #[cfg(windows)]
+    if let Some(text) = arg.as_ref().and_then(|a| a.to_str()) {
+        // We are also the handler for Control Panel and friends now.
+        if shell::is_shell_place(text) {
+            shell::open_in_explorer(text);
+            return Ok(());
+        }
+    }
     let start = start_location(arg);
+    // "Show in folder": be findable for this folder while the window loads.
+    #[allow(unused_mut)]
+    let mut reveal = None;
+    #[cfg(windows)]
+    if let (Location::Folder(dir), true) = (&start, shell::is_default_explorer()) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let dir = dir.clone();
+        std::thread::spawn(move || {
+            let wait = std::time::Duration::from_secs(10);
+            let _ = tx.send(shell::select::wait_for_select(&dir, wait));
+        });
+        reveal = Some(rx);
+    }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1150.0, 720.0])
@@ -88,6 +109,6 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "fuckwindowsexplorer",
         options,
-        Box::new(move |cc| Ok(Box::new(app::App::new(cc, start)))),
+        Box::new(move |cc| Ok(Box::new(app::App::new(cc, start, reveal)))),
     )
 }

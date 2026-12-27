@@ -24,9 +24,10 @@ use windows::Win32::UI::Shell::{
     DragQueryFileW, FileOperation, IFileOperation, IShellItem, SHCreateItemFromParsingName,
     SHGetFileInfoW, ShellExecuteExW, ShellExecuteW, DROPFILES, FOFX_ADDUNDORECORD,
     FOFX_RECYCLEONDELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMMKDIR, FOF_WANTNUKEWARNING, HDROP,
-    SEE_MASK_INVOKEIDLIST, SHELLEXECUTEINFOW, SHFILEINFOW, SHGFI_TYPENAME, SHGFI_USEFILEATTRIBUTES,
+    SEE_MASK_INVOKEIDLIST, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, SHFILEINFOW, SHGFI_TYPENAME,
+    SHGFI_USEFILEATTRIBUTES,
 };
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, SW_SHOWNORMAL};
 
 use super::{FileOp, FileOpKind};
 
@@ -730,6 +731,44 @@ pub fn send_to(target: &super::SendTarget, paths: &[PathBuf]) -> Result<(), Stri
             } else {
                 Err(format!("Windows could not start {}", target.label))
             }
+        }
+    }
+}
+
+/// Complete an older Win+E replacement with the keys added since.
+pub fn upgrade_default_explorer() {
+    if super::default_app::needs_upgrade(&UserSoftware) {
+        let _ = set_default_explorer(true);
+    }
+}
+
+/// Show a shell place in File Explorer. "opennewwindow" is Explorer's own verb
+/// there, so it does not come back to us.
+pub fn open_in_explorer(place: &str) {
+    // A guard in case Windows routes it back anyway.
+    let log = std::env::temp_dir().join("fuckwindowsexplorer-forward.txt");
+    let recent = std::fs::metadata(&log)
+        .and_then(|m| m.modified())
+        .is_ok_and(|t| t.elapsed().is_ok_and(|e| e.as_secs() < 3));
+    if recent && std::fs::read_to_string(&log).is_ok_and(|last| last == place) {
+        return;
+    }
+    let _ = std::fs::write(&log, place);
+    let file = HSTRING::from(place);
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOASYNC,
+        lpVerb: windows::core::w!("opennewwindow"),
+        lpFile: PCWSTR(file.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    unsafe {
+        let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let _ = AllowSetForegroundWindow(u32::MAX);
+        let _ = ShellExecuteExW(&mut info);
+        if init.is_ok() {
+            CoUninitialize();
         }
     }
 }

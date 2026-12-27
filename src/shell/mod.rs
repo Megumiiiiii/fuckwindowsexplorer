@@ -13,6 +13,8 @@ pub mod default_app;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod send;
 pub use send::*;
+#[cfg_attr(not(windows), allow(dead_code))]
+pub mod placement;
 
 #[cfg(windows)]
 mod win;
@@ -27,6 +29,8 @@ pub mod drag_out;
 pub mod frame;
 #[cfg(windows)]
 pub mod search_window;
+#[cfg(windows)]
+pub mod select;
 
 /// Title of the resident search window, also how we find it again.
 pub const SEARCH_TITLE: &str = "fuckwindowsexplorer search";
@@ -79,6 +83,14 @@ pub fn start_argument(arg: &str) -> String {
         None if arg.len() == 2 && arg.ends_with(':') => format!("{arg}\\"),
         None => arg.to_string(),
     }
+}
+
+/// A shell namespace (Control Panel, Recycle Bin, libraries) rather than a
+/// folder we can list: Explorer has to show it.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn is_shell_place(arg: &str) -> bool {
+    let arg = arg.trim_matches('"');
+    arg.starts_with("::") || arg.to_ascii_lowercase().starts_with("shell:")
 }
 
 /// Explorer-style "logical" compare: case-insensitive, digit runs by value
@@ -167,6 +179,13 @@ mod tests {
         assert_eq!(start_argument("C:\""), "C:\\");
         assert_eq!(start_argument("D:"), "D:\\");
         assert_eq!(start_argument("C:\\Users"), "C:\\Users");
+    }
+
+    #[test]
+    fn control_panel_and_friends_are_not_folders() {
+        assert!(is_shell_place("::{26EE0668-A00A-44D7-9371-BEB064C98683}"));
+        assert!(is_shell_place("shell:RecycleBinFolder"));
+        assert!(!is_shell_place("C:\\Users"));
     }
 
     #[test]

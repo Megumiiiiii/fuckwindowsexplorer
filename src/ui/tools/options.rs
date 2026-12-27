@@ -80,7 +80,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         if switch(
             ui,
             "Replace Windows File Explorer",
-            "Win+E, folders and drives open here. Switch off to restore.",
+            "Win+E, folders, drives and \"Show in folder\" open here. Switch off to restore.",
             app.is_default,
         ) {
             app.cmds.push(Cmd::SetDefaultExplorer(!app.is_default));

@@ -27,6 +27,32 @@ impl Columns {
     fn total(self) -> f32 {
         self.name + self.date + self.kind + self.size
     }
+
+    /// Narrow the columns until they fit `width`, so nothing is cut off. The
+    /// name gives way first, then the others, down to readable minimums.
+    fn fit(mut self, width: f32) -> Self {
+        for (column, floor) in [
+            (0, 220.0),
+            (2, 90.0),
+            (1, 112.0),
+            (3, 72.0),
+            (0, 130.0),
+            (2, 60.0),
+        ] {
+            let over = self.total() - width;
+            if over <= 0.0 {
+                break;
+            }
+            let w = match column {
+                0 => &mut self.name,
+                1 => &mut self.date,
+                2 => &mut self.kind,
+                _ => &mut self.size,
+            };
+            *w -= over.min((*w - floor).max(0.0));
+        }
+        self
+    }
 }
 
 struct Layout {
@@ -195,14 +221,21 @@ fn details_header(app: &mut App, ui: &mut egui::Ui, offset_x: f32, width: f32) -
     let painter = ui.painter_at(rect);
     let (sort, dir) = (app.tab().sort_col, app.tab().sort_dir);
     let mut x = rect.left() + 8.0 - offset_x;
+    // Drawn fitted to the window; the chosen widths stay as they were.
+    let shown = cols.fit(width - 16.0);
     let columns = [
-        (SortColumn::Name, "Name", &mut cols.name),
-        (SortColumn::Modified, "Date modified", &mut cols.date),
-        (SortColumn::Kind, "Type", &mut cols.kind),
-        (SortColumn::Size, "Size", &mut cols.size),
+        (SortColumn::Name, "Name", &mut cols.name, shown.name),
+        (
+            SortColumn::Modified,
+            "Date modified",
+            &mut cols.date,
+            shown.date,
+        ),
+        (SortColumn::Kind, "Type", &mut cols.kind, shown.kind),
+        (SortColumn::Size, "Size", &mut cols.size, shown.size),
     ];
-    for (col, label, w) in columns {
-        let head = Rect::from_min_size(Pos2::new(x, rect.top()), egui::vec2(*w, HEADER_H));
+    for (col, label, w, drawn) in columns {
+        let head = Rect::from_min_size(Pos2::new(x, rect.top()), egui::vec2(drawn, HEADER_H));
         let resp = ui.interact(head.intersect(rect), widgets::id("head").with(label), CLICK);
         if resp.hovered() {
             painter.rect_filled(head.shrink2(egui::vec2(1.0, 2.0)), 4.0, p.hover);
@@ -245,12 +278,15 @@ fn details_header(app: &mut App, ui: &mut egui::Ui, offset_x: f32, width: f32) -
         if g.hovered() || g.dragged() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeColumn);
         }
-        *w = (*w + g.drag_delta().x).max(70.0);
+        if g.dragged() {
+            // Start from what is on screen, not a wider stored width.
+            *w = (drawn + g.drag_delta().x).max(60.0);
+        }
     }
     ui.ctx().data_mut(|d| {
         d.insert_temp(columns_id(), [cols.name, cols.date, cols.kind, cols.size]);
     });
-    cols
+    cols.fit(width - 16.0)
 }
 
 /// Explorer's Size column: whole KB, locale grouping.
@@ -1031,6 +1067,15 @@ mod tests {
                 kind: 160.0,
                 size: 110.0,
             },
+        }
+    }
+
+    #[test]
+    fn columns_shrink_to_the_window() {
+        let cols = view(ViewMode::Details).cols;
+        assert_eq!(cols.fit(2000.0).total(), cols.total());
+        for width in [640.0, 500.0, 420.0] {
+            assert!(cols.fit(width).total() <= width, "{width}");
         }
     }
 

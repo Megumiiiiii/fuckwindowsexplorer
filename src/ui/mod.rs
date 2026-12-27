@@ -51,7 +51,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         Panel::left("navpane")
             .resizable(true)
             .default_size(230.0)
-            .size_range(150.0..=420.0)
+            .size_range(130.0..=(ui.available_width() * 0.35).clamp(150.0, 420.0))
             .frame(bare(p.content))
             .show(ui, |ui| sidebar::show(app, ui));
     }

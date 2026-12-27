@@ -227,7 +227,7 @@ pub fn nav_bar(app: &mut App, ui: &mut egui::Ui) {
     );
     let can_up = matches!(tab.location, Location::Folder(_));
 
-    let search_w = (full.width() * 0.22).clamp(160.0, 340.0);
+    let search_w = (full.width() * 0.22).clamp(130.0, 340.0);
     let buttons = Rect::from_min_size(full.min + egui::vec2(8.0, 8.0), egui::vec2(160.0, 32.0));
     ui.scope_builder(
         UiBuilder::new()
@@ -621,11 +621,15 @@ pub fn command_bar(app: &mut App, ui: &mut egui::Ui) {
     let has = !selection.is_empty();
     let can_paste = in_folder && crate::shell::clipboard_has_files();
 
+    // Labels go first when the window is narrow, as in Explorer.
+    let narrow = ui.available_width() < 760.0;
+    let label = |text: &'static str| if narrow { "" } else { text };
+
     ui.horizontal_centered(|ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
+        ui.spacing_mut().item_spacing.x = if narrow { 0.0 } else { 2.0 };
         ui.add_space(8.0);
 
-        let new = command_button(ui, glyph::NEW, "New", "", in_folder, true);
+        let new = command_button(ui, glyph::NEW, label("New"), "", in_folder, true);
         if in_folder {
             egui::Popup::menu(&new).show(|ui| new_menu_items(app, ui));
         }
@@ -651,7 +655,7 @@ pub fn command_bar(app: &mut App, ui: &mut egui::Ui) {
         }
         divider(ui);
 
-        let sort = command_button(ui, glyph::SORT, "Sort", "", in_folder, true);
+        let sort = command_button(ui, glyph::SORT, label("Sort"), "", in_folder, true);
         if in_folder {
             egui::Popup::menu(&sort).show(|ui| {
                 sort_menu_items(app, ui);
@@ -659,7 +663,7 @@ pub fn command_bar(app: &mut App, ui: &mut egui::Ui) {
                 submenu(ui, glyph::TILES, "Group by", |ui| group_menu_items(app, ui));
             });
         }
-        let view = command_button(ui, glyph::VIEW, "View", "", in_folder, true);
+        let view = command_button(ui, glyph::VIEW, label("View"), "", in_folder, true);
         if in_folder {
             egui::Popup::menu(&view).show(|ui| {
                 view_menu_items(app, ui);
@@ -790,7 +794,7 @@ pub fn command_bar(app: &mut App, ui: &mut egui::Ui) {
             let resp = command_button(
                 ui,
                 glyph::PANE,
-                "Details",
+                label("Details"),
                 "Details pane (Alt+Shift+P)",
                 true,
                 false,

@@ -1,7 +1,9 @@
-//! "Replace File Explorer": Win+E, folders and drives open in this program.
+//! "Replace File Explorer": Win+E, folders, drives and "Show in folder" open
+//! in this program.
 //! Per-user registry only (no admin), and every value we overwrite is saved so
-//! turning it off puts things back. `Folder` is deliberately left alone, so
-//! Control Panel, Recycle Bin and other shell places still go to Windows.
+//! turning it off puts things back. "Show in folder" goes through the `Folder`
+//! class, which Control Panel and the Recycle Bin use too: the program hands
+//! those back to Explorer.
 
 /// The registry operations needed, relative to `HKCU\Software`.
 pub trait Registry {
@@ -26,6 +28,11 @@ fn values(exe: &str) -> Vec<(String, &'static str, String)> {
         // An empty DelegateExecute stops the machine-wide COM handler winning.
         out.push((command, "DelegateExecute", String::new()));
         out.push((format!(r"{class}\shell"), "", "open".into()));
+    }
+    for verb in ["open", "explore"] {
+        let command = format!(r"Classes\Folder\shell\{verb}\command");
+        out.push((command.clone(), "", open.clone()));
+        out.push((command, "DelegateExecute", String::new()));
     }
     let command = format!(r"{WIN_E}\shell\opennewwindow\command");
     out.push((command.clone(), "", format!("\"{exe}\"")));
@@ -76,6 +83,14 @@ pub fn disable(reg: &mut impl Registry) -> Result<(), String> {
     Ok(())
 }
 
+/// Switched on by an older version that did not take "Show in folder" yet.
+pub fn needs_upgrade(reg: &impl Registry) -> bool {
+    is_enabled(reg)
+        && !reg
+            .get(r"Classes\Folder\shell\open\command", "")
+            .is_some_and(|c| c.to_lowercase().contains("fuckwindowsexplorer"))
+}
+
 pub fn is_enabled(reg: &impl Registry) -> bool {
     reg.get(&format!(r"{WIN_E}\shell\opennewwindow\command"), "")
         .is_some_and(|c| c.to_lowercase().contains("fuckwindowsexplorer"))
@@ -123,9 +138,16 @@ mod tests {
     }
 
     #[test]
-    fn leaves_shell_places_alone() {
-        assert!(values("x")
-            .iter()
-            .all(|(k, _, _)| !k.starts_with(r"Classes\Folder")));
+    fn an_older_setup_is_completed_and_still_undone_cleanly() {
+        let mut reg = Fake::default();
+        let exe = r"C:\a\fuckwindowsexplorer.exe";
+        enable(&mut reg, exe).unwrap();
+        let folder = r"Classes\Folder\shell\open\command";
+        reg.delete_value(folder, "");
+        assert!(needs_upgrade(&reg));
+        enable(&mut reg, exe).unwrap();
+        assert!(!needs_upgrade(&reg));
+        disable(&mut reg).unwrap();
+        assert!(reg.0.is_empty(), "{reg:?}");
     }
 }

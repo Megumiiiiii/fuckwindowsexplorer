@@ -106,6 +106,8 @@ pub enum BgMessage {
     Gallery(Vec<DirEntryItem>),
     Recent(Vec<DirEntryItem>),
     DirChanged(PathBuf),
+    /// The items another program asked us to highlight.
+    Reveal(Vec<PathBuf>),
     ActionDone(Result<String, String>),
     CleanupDone(ScanResult),
     DuplicatesDone(Vec<DuplicateGroup>),
@@ -284,7 +286,11 @@ fn search_under(index: &CompactIndex, root: Option<&Path>, query: &str) -> Vec<D
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, start: Location) -> Self {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        start: Location,
+        reveal: Option<Receiver<Vec<PathBuf>>>,
+    ) -> Self {
         let dark = shell::system_dark_mode();
         ui::style::apply(&cc.egui_ctx, dark);
         #[cfg(windows)]
@@ -377,6 +383,15 @@ impl App {
         };
 
         app.open_tab(start);
+        if let Some(reveal) = reveal {
+            app.spawn(move |tx| {
+                if let Ok(items) = reveal.recv() {
+                    let _ = tx.send(BgMessage::Reveal(items));
+                }
+            });
+        }
+        #[cfg(windows)]
+        shell::upgrade_default_explorer();
         // An update or a crash may have left the tray process stopped; a second
         // one exits at once.
         #[cfg(windows)]
@@ -1450,6 +1465,7 @@ impl App {
                 }
                 BgMessage::Gallery(items) => self.gallery = items,
                 BgMessage::Recent(items) => self.recent = items,
+                BgMessage::Reveal(items) => self.reveal(items),
                 BgMessage::DirChanged(dir) => {
                     if self.current_dir() == Some(dir.as_path()) {
                         self.dirty_since.get_or_insert_with(Instant::now);
@@ -1507,6 +1523,25 @@ impl App {
                     }
                 }
             }
+        }
+    }
+
+    fn reveal(&mut self, items: Vec<PathBuf>) {
+        let Some(first) = items.first().cloned() else {
+            return;
+        };
+        if self.current_dir() != first.parent() {
+            return;
+        }
+        let tab = self.tab_mut();
+        // Still listing: apply when it arrives. Otherwise select right away.
+        if tab.loading.is_some() {
+            tab.pending_select = items;
+        } else {
+            tab.selected = items.into_iter().collect();
+            tab.focus = Some(first.clone());
+            tab.anchor = Some(first.clone());
+            tab.scroll_to = Some(first);
         }
     }
 

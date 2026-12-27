@@ -11,7 +11,7 @@ A **100% pure-Rust** Windows Explorer replacement that merges **fuckwindowsexplo
 - **Windows 11 File Explorer layout**: tabs in the title bar with snap layouts, breadcrumb address bar, command bar, navigation pane, Home, Gallery, This PC, all eight view modes, grouping, details and preview panes, light and dark.
 - **The real Windows pieces**: system icons and thumbnails, Segoe UI and Segoe Fluent Icons, `IFileOperation` for copy/move/delete (native progress and conflict dialogs), the shared file clipboard, and "Show more options" opening the classic shell menu.
 - **Two separate switches** (Options):
-  - *Replace File Explorer*: Win+E, folders and drives open here.
+  - *Replace File Explorer*: Win+E, folders, drives and "Show in folder" open here.
   - *Keep in the tray when closed*: X closes the window, a tray icon keeps the Alt+Space search alive (also starts with Windows).
 - **Instant search** from a multi-core disk index, and the Purge disk tools at the bottom of the navigation pane.
 - Drag files out into browsers and chats, per-folder view settings, "Send to" apps in the context menu, extract to a folder named after the archive.
@@ -19,7 +19,7 @@ A **100% pure-Rust** Windows Explorer replacement that merges **fuckwindowsexplo
 ### Not the same as Explorer (yet)
 
 - Network locations, Recycle Bin and Control Panel open in Windows' own Explorer.
-- "Show in folder" from browsers and other apps still opens Windows' Explorer.
+- Programs that launch `explorer.exe /select` by name (instead of the Windows "Show in folder" call) still get Windows' Explorer.
 
 ### Install
 

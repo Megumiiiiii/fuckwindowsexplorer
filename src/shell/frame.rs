@@ -12,13 +12,15 @@ use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
     DWMWCP_ROUND,
 };
-use windows::Win32::Graphics::Gdi::ScreenToClient;
+use windows::Win32::Graphics::Gdi::{MonitorFromRect, ScreenToClient, MONITOR_DEFAULTTONULL};
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, TrackMouseEvent, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, VK_CONTROL, VK_MENU,
 };
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::*;
+
+use super::placement::{self, Placement};
 
 static MAX_RECT: [AtomicI32; 4] = [
     AtomicI32::new(0),
@@ -30,6 +32,60 @@ static MAX_HOVER: AtomicBool = AtomicBool::new(false);
 static PASTE_KEY: AtomicBool = AtomicBool::new(false);
 static CLIPBOARD_CHANGED: AtomicBool = AtomicBool::new(true);
 static CTX: OnceLock<egui::Context> = OnceLock::new();
+
+/// Set once the saved place is applied, so startup sizing is not recorded.
+static RESTORED: AtomicBool = AtomicBool::new(false);
+
+unsafe fn remember(hwnd: HWND) {
+    if !RESTORED.load(Ordering::Relaxed) || IsIconic(hwnd).as_bool() {
+        return;
+    }
+    let file = placement::file();
+    let mut rect = RECT::default();
+    if GetWindowRect(hwnd, &mut rect).is_err() {
+        return;
+    }
+    let now = Placement {
+        x: rect.left,
+        y: rect.top,
+        width: rect.right - rect.left,
+        height: rect.bottom - rect.top,
+        maximized: IsZoomed(hwnd).as_bool(),
+    };
+    // Maximised: keep the size to come back to.
+    let now = match (now.maximized, placement::load(&file)) {
+        (true, Some(last)) => Placement {
+            maximized: true,
+            ..last
+        },
+        _ => now,
+    };
+    let _ = placement::save(&file, now);
+}
+
+/// Put the window where the last one was, unless that screen is gone.
+unsafe fn restore(hwnd: HWND, ctx: &egui::Context) {
+    let Some(p) = placement::load(&placement::file()) else {
+        return;
+    };
+    let rect = RECT {
+        left: p.x,
+        top: p.y,
+        right: p.x + p.width,
+        bottom: p.y + p.height,
+    };
+    if MonitorFromRect(&rect, MONITOR_DEFAULTTONULL).is_invalid() {
+        return;
+    }
+    // Twice: moving to a screen with other scaling resizes on the first try.
+    for _ in 0..2 {
+        let flags = SWP_NOZORDER | SWP_NOACTIVATE;
+        let _ = SetWindowPos(hwnd, None, p.x, p.y, p.width, p.height, flags);
+    }
+    if p.maximized {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+    }
+}
 
 pub fn install(cc: &eframe::CreationContext<'_>) {
     let Ok(handle) = cc.window_handle() else {
@@ -66,6 +122,8 @@ pub fn install(cc: &eframe::CreationContext<'_>) {
             0,
             SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
         );
+        restore(hwnd, &cc.egui_ctx);
+        RESTORED.store(true, Ordering::Relaxed);
     }
 }
 
@@ -104,6 +162,13 @@ unsafe extern "system" fn proc_(
     _data: usize,
 ) -> LRESULT {
     match msg {
+        // After a move or resize, and on the way out (snapping included).
+        WM_EXITSIZEMOVE | WM_CLOSE => remember(hwnd),
+        WM_SIZE if matches!(wp.0 as u32, SIZE_MAXIMIZED | SIZE_RESTORED) => {
+            if IsWindowVisible(hwnd).as_bool() {
+                remember(hwnd);
+            }
+        }
         WM_NCCALCSIZE if wp.0 != 0 => {
             let params = lp.0 as *mut NCCALCSIZE_PARAMS;
             let top = (*params).rgrc[0].top;
